@@ -29,12 +29,24 @@ is included for smoke-testing; regenerate it with `python dev/make_test_stl.py`.
 
 - **Open a model** — click the panel or drag an `.stl` onto the window.
 - **Rotate** — left-drag. **Pan** — right-drag. **Zoom** — scroll wheel or pinch.
-- `F` fit to screen · `R` reset view · `W` toggle wireframe · `Space` auto-rotate.
+- `F` fit to screen · `R` reset view · `W` toggle wireframe · `Space` auto-rotate ·
+  arrow keys nudge the rotation in fine increments.
 
 The panel offers four shading modes (solid, matcap, wireframe, points), a colour
 picker, a feature-edge overlay, a ground grid, and rotate/zoom speed sliders.
 Models are auto-centred and scaled to a fixed view size; the reported dimensions
-are always in the file's own units.
+are always in the file's own units, and "Copy dimensions" puts them on your
+clipboard in one click.
+
+**Mesh health:** every model is checked for the defects a slicer cares about —
+watertightness, holes (boundary edges), non-manifold edges, duplicate triangles,
+degenerate (zero-area) triangles, and flipped faces. The result appears under
+the model stats: green when healthy, amber for minor issues, red for holes or
+non-manifold geometry, with a breakdown of each defect found.
+
+**Remembered settings:** your shading mode, colour, overlays, grid, rotation
+speed and clipping settings are saved in your browser and restored next time.
+Only settings are stored — your models never leave your machine.
 
 **Sectioning:** enable "Clipping planes" to cut the model along X, Y, or Z with
 the three sliders. Each slider keeps the half-space below its value, so dragging
@@ -70,10 +82,15 @@ npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --br
 | `lib/OrbitControls.js` | Camera controls, patched to import the local bundle. **Deployed.** |
 | `lib/STLLoader.js` | STL loader (auto-detects binary and ASCII). **Deployed.** |
 | `PURPOSE.md` | What the program is for and its design rationale. |
+| `GOVERNANCE.md` | The two-version (dev / production) model and promotion rules. |
+| `cpp/` | Production version: C++ mesh analysis, WASM build, parity tests. |
 | `dev/check_viewer.py` | Static sanity checks on the viewer. Dev only. |
 | `dev/test_viewer.py` | Full functional test suite driving a headless browser. Dev only. |
+| `dev/reference_health.py` | Python mirror of the mesh analyzer; expected verdicts for both suites. Dev only. |
 | `dev/make_test_stl.py` | Generates the sample cube, with watertightness/volume checks. Dev only. |
+| `dev/make_broken_stl.py` | Generates the defective cube used by the health-report tests. Dev only. |
 | `dev/test_cube.stl` | Sample 20 mm cube for smoke-testing. Dev only. |
+| `dev/broken_cube.stl` | Defective cube (hole, duplicate, degenerate) for health tests. Dev only. |
 
 ## Checks
 
@@ -87,16 +104,23 @@ vendored imports resolve, and that the demo geometry is well-formed.
 the DevTools protocol against the live page and asserts on real behaviour:
 rendering output (via WebGL pixel readback), orbit/zoom/pan, all four shading
 modes, the colour picker, edge overlay, grid and auto-rotate, view presets,
-fit/reset, keyboard shortcuts, clipping planes, loading a binary STL through
-the file picker, loading an ASCII STL via `?file=`, viewport resizing, and
-absence of console errors. It requires the site to be served on port 8000, plus
-Edge and the `websockets` Python package. It starts its own browser instance, so
-it will not disturb an already-open window; screenshots of each run are written
-to `dev/.shots/`.
+fit/reset, keyboard shortcuts (including arrow-key nudges), clipping planes,
+loading a binary STL through the file picker, loading an ASCII STL via `?file=`,
+the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
+`localStorage` preference persistence, viewport resizing, and absence of console
+errors. It requires the site to be served on port 8000, plus Edge and the
+`websockets` Python package. It starts its own browser instance, so it will not
+disturb an already-open window; screenshots of each run are written to
+`dev/.shots/`.
+
+**C++ parity** — `python ../cpp/run_cpp_tests.py` builds the production C++
+analyzer with MSVC and asserts it reaches the same verdicts as the dev version
+on the shared fixtures (GOVERNANCE.md Rule 3). See `cpp/README.md`.
 
 The viewer exposes a small `window.__viewer` hook (camera, controls, mesh,
-materials, clip planes) which the test suite reads to assert on exact state
-rather than guessing from pixels. It is inert during normal use.
+materials, clip planes, and the latest health verdict) which the test suite
+reads to assert on exact state rather than guessing from pixels. It is inert
+during normal use.
 
 ## Notes
 

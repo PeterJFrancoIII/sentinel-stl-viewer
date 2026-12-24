@@ -3,8 +3,9 @@
 Drives a headless Edge (via the DevTools protocol) against the live page and
 asserts on real behaviour: rendering, camera framing, all four shading modes,
 colour changes, edge overlay, grid/auto-rotate toggles, view presets, fit/reset,
-clipping planes, demo geometry correctness, and loading an STL via the file
-picker (including the ?file= path).
+clipping planes, demo geometry correctness, loading an STL via the file picker
+(including the ?file= path), mesh-health reports, arrow-key nudges, the copy
+dimensions button, and localStorage preference persistence.
 
 Usage:
   1. Ensure the server is running:  python -m http.server 8000
@@ -16,12 +17,22 @@ import asyncio
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
 import urllib.request
 
 import websockets
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import reference_health
+
+# The health summary contains U+2713/U+2717; force UTF-8 so piping the output
+# through a cp1252 console does not crash the run.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 BASE = "http://127.0.0.1:8000"
@@ -222,15 +233,25 @@ async def main():
 
 async def run_tests(cdp, page_errors):
     # ------------------------------------------------------------------
-    # 1. Page loads, canvas exists, demo model renders
+    # 0. Start from a deterministic state: clear any preferences persisted
+    #    by a previous run, then reload so the page boots with defaults.
     # ------------------------------------------------------------------
     await cdp.send("Page.navigate", url=BASE + "/index.html")
-    # Wait for the app to boot and publish its test hook.
     for _ in range(40):
         await asyncio.sleep(0.25)
         if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
             break
-    await asyncio.sleep(1.0)  # let the demo model finish loading
+    await cdp.evaluate("localStorage.clear()")
+    await cdp.send("Page.navigate", url=BASE + "/index.html")
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
+            break
+    await asyncio.sleep(0.6)
+
+    # ------------------------------------------------------------------
+    # 1. Page loads, canvas exists, demo model renders
+    # ------------------------------------------------------------------
 
     # The title is deployment-specific (the hosted build is branded
     # "Sentinel STL Viewer ..."), so assert it mentions the app rather than
@@ -510,9 +531,27 @@ async def run_tests(cdp, page_errors):
     # ------------------------------------------------------------------
     # 8. Keyboard shortcuts
     # ------------------------------------------------------------------
+    # CDP needs the physical key code for non-character keys like arrows;
+    # 'text' is invalid there, so only pass it for printable keys.
+    KEY_CODES = {"ArrowLeft": 37, "ArrowRight": 39, "ArrowUp": 38,
+                 "ArrowDown": 40}
+
     async def key(k):
-        await cdp.send("Input.dispatchKeyEvent", type="keyDown", key=k, text=k)
-        await cdp.send("Input.dispatchKeyEvent", type="keyUp", key=k)
+        params = {"type": "keyDown", "key": k}
+        if k in KEY_CODES:
+            params["code"] = {37: "ArrowLeft", 39: "ArrowRight",
+                              38: "ArrowUp", 40: "ArrowDown"}[KEY_CODES[k]]
+            params["windowsVirtualKeyCode"] = KEY_CODES[k]
+            params["nativeVirtualKeyCode"] = KEY_CODES[k]
+        else:
+            params["text"] = k
+        await cdp.send("Input.dispatchKeyEvent", **params)
+        up = {"type": "keyUp", "key": k}
+        if k in KEY_CODES:
+            up["code"] = params["code"]
+            up["windowsVirtualKeyCode"] = KEY_CODES[k]
+            up["nativeVirtualKeyCode"] = KEY_CODES[k]
+        await cdp.send("Input.dispatchKeyEvent", **up)
         await asyncio.sleep(0.4)
 
     mode_before = await cdp.evaluate("document.getElementById('materialMode').value")
@@ -571,7 +610,6 @@ async def run_tests(cdp, page_errors):
     # ------------------------------------------------------------------
     # Write a small binary STL (a tetrahedron) into the site root so the
     # in-page fetch below can reach it over HTTP.
-    import shutil
     import struct
     tetra = os.path.join(SITE_ROOT, ".tetra.stl")
     tris = [
@@ -669,7 +707,166 @@ async def run_tests(cdp, page_errors):
           str(canvas_size))
 
     # ------------------------------------------------------------------
-    # 13. No console errors during the whole session
+    # 13. Mesh health report
+    # ------------------------------------------------------------------
+    # The demo cube is healthy: every check green, no listed problems.
+    h_demo = await cdp.eval_js("() => __viewer.lastHealth")
+    check("demo cube analysed (12 triangles)",
+          isinstance(h_demo, dict) and h_demo.get("triangles") == 12,
+          str(h_demo))
+    check("demo cube reported watertight",
+          h_demo is not None and h_demo.get("watertight") is True)
+    ok_demo = await cdp.evaluate(
+        "document.getElementById('healthSummary').className")
+    txt_demo = await cdp.evaluate(
+        "document.getElementById('healthSummary').textContent")
+    check("demo health summary styled 'ok' and says watertight",
+          "ok" in ok_demo and "watertight" in txt_demo.lower(),
+          f"class={ok_demo!r} text={txt_demo!r}")
+
+    # The broken cube fixture (binary STL, generated by make_broken_stl.py):
+    # 13 triangles — a hole (boundary edges), one duplicate, one degenerate.
+    # Expected counts come from dev/reference_health.py (the Python mirror of
+    # the in-page analyzer); load the fixture and assert identical verdicts.
+    expected_broken = reference_health.health_of(os.path.join(HERE, "broken_cube.stl"))
+    broken = os.path.join(SITE_ROOT, "broken_cube.stl")
+    shutil.copyfile(os.path.join(HERE, "broken_cube.stl"), broken)
+    doc = await cdp.send("DOM.getDocument")
+    node = await cdp.send("DOM.querySelector", nodeId=doc["root"]["nodeId"],
+                          selector="#fileInput")
+    await cdp.send("DOM.setFileInputFiles",
+                   nodeId=node["nodeId"], files=[broken])
+    await cdp.evaluate("""
+        (() => { const i = document.getElementById('fileInput');
+                 if (i.files && i.files.length)
+                   i.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(1.5)
+
+    h_broken = await cdp.eval_js("() => __viewer.lastHealth")
+    same = (isinstance(h_broken, dict)
+            and all(h_broken.get(k) == v for k, v in expected_broken.items()))
+    check("broken cube: JS health matches the Python reference",
+          same, f"js={h_broken} ref={expected_broken}")
+    check("broken cube reported 13 triangles",
+          isinstance(h_broken, dict) and h_broken.get("triangles") == 13)
+    check("broken cube flagged as NOT watertight",
+          h_broken is not None and h_broken.get("watertight") is False)
+    bad_cls = await cdp.evaluate(
+        "document.getElementById('healthSummary').className")
+    check("broken health summary styled 'bad'", "bad" in bad_cls, bad_cls)
+    detail = await cdp.evaluate("document.getElementById('healthDetail').textContent")
+    for label in ("boundary", "duplicate", "degenerate"):
+        check(f"broken health detail lists '{label}'", label in detail.lower(),
+              detail[:80])
+
+    # A healthy STL loaded through the real picker must also show 'ok'.
+    await cdp.send("DOM.setFileInputFiles",
+                   nodeId=node["nodeId"],
+                   files=[os.path.join(SITE_ROOT, "test_cube.stl")])
+    await cdp.evaluate("""
+        (() => { const i = document.getElementById('fileInput');
+                 if (i.files && i.files.length)
+                   i.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(1.5)
+    h_cube = await cdp.eval_js("() => __viewer.lastHealth")
+    check("test cube reported healthy",
+          isinstance(h_cube, dict) and h_cube.get("watertight") is True,
+          str(h_cube))
+    ok_cls = await cdp.evaluate(
+        "document.getElementById('healthSummary').className")
+    check("test cube health summary styled 'ok'", "ok" in ok_cls, ok_cls)
+
+    # ------------------------------------------------------------------
+    # 14. Arrow-key rotation nudges
+    # ------------------------------------------------------------------
+    await cdp.evaluate("document.getElementById('fitBtn').click()")
+    await asyncio.sleep(0.6)
+    nudge_before = await cam_state()
+    await key("ArrowLeft")
+    nudge_after = await cam_state()
+    nudge_move = math.dist(nudge_before["pos"], nudge_after["pos"])
+    check("ArrowLeft nudges the camera",
+          nudge_move > 1e-6, f"moved {nudge_move:.4f} units")
+    # A nudge orbits but must not change the orbit distance (pure rotation).
+    d0 = math.dist(nudge_before["pos"], nudge_before["tgt"])
+    d1 = math.dist(nudge_after["pos"], nudge_after["tgt"])
+    check("nudge preserves the orbit radius", abs(d1 - d0) < 1e-3,
+          f"{d0:.4f} -> {d1:.4f}")
+
+    # ------------------------------------------------------------------
+    # 15. Copy dimensions button
+    # ------------------------------------------------------------------
+    # Clipboard access is unreliable headlessly; the fallback path (hidden
+    # textarea + execCommand) still fires the toast, so assert on the toast.
+    await cdp.evaluate("document.getElementById('copyDimsBtn').click()")
+    await asyncio.sleep(0.5)
+    toast = await cdp.evaluate("""
+        (() => { const t = document.getElementById('toast');
+                 return { text: t.textContent, shown: t.classList.contains('show') }; })()
+    """)
+    check("copy dimensions shows a toast with the size",
+          toast["shown"] and "Dimensions copied" in toast["text"],
+          str(toast))
+
+    # ------------------------------------------------------------------
+    # 16. localStorage preferences survive a reload
+    # ------------------------------------------------------------------
+    await cdp.evaluate("""
+        (() => { const s = document.getElementById('materialMode');
+                 s.value = 'wireframe'; s.dispatchEvent(new Event('change'));
+                 const g = document.getElementById('gridToggle');
+                 g.checked = false; g.dispatchEvent(new Event('change'));
+                 const t = document.getElementById('edgesToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change'));
+                 const r = document.getElementById('rotateSpeed');
+                 r.value = '7'; r.dispatchEvent(new Event('input'));
+                 const p = document.getElementById('colorPicker');
+                 p.value = '#ff0000'; p.dispatchEvent(new Event('input'));
+                 return localStorage.getItem('sentinel-stl-viewer.prefs.v1'); })()
+    """)
+    saved = await cdp.evaluate(
+        "localStorage.getItem('sentinel-stl-viewer.prefs.v1')")
+    check("preferences written to localStorage",
+          bool(saved) and "wireframe" in saved, str(saved)[:80])
+
+    await cdp.send("Page.navigate", url=BASE + "/index.html")
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
+            break
+    await asyncio.sleep(1.0)
+    restored = await cdp.eval_js(
+        "() => ({ mode: __viewer.mesh.material.type,"
+        " grid: __viewer.grid.visible,"
+        " edges: !!(__viewer.edgeLines && __viewer.edgeLines.visible),"
+        " speed: __viewer.controls.autoRotateSpeed })"
+    )
+    check("shading preference restored after reload",
+          restored["mode"] == "MeshBasicMaterial", str(restored))
+    check("grid toggle restored after reload", restored["grid"] is False)
+    check("edges toggle restored after reload", restored["edges"] is True)
+    check("rotate speed restored after reload",
+          abs(restored["speed"] - 7.0) < 1e-6, str(restored["speed"]))
+
+    # Clean up the stored preferences so other runs start from defaults.
+    await cdp.evaluate("localStorage.removeItem('sentinel-stl-viewer.prefs.v1')")
+    await cdp.evaluate("""
+        (() => { const s = document.getElementById('materialMode');
+                 s.value = 'solid'; s.dispatchEvent(new Event('change'));
+                 const g = document.getElementById('gridToggle');
+                 g.checked = true; g.dispatchEvent(new Event('change'));
+                 const t = document.getElementById('edgesToggle');
+                 t.checked = false; t.dispatchEvent(new Event('change'));
+                 const r = document.getElementById('rotateSpeed');
+                 r.value = '4'; r.dispatchEvent(new Event('input'));
+                 const p = document.getElementById('colorPicker');
+                 p.value = '#8fa8c8'; p.dispatchEvent(new Event('input')); })()
+    """)
+
+    # ------------------------------------------------------------------
+    # 17. No console errors during the whole session
     # ------------------------------------------------------------------
     # The browser auto-requests /favicon.ico, which this static server does not
     # serve; that 404 is environmental, not an application error.
@@ -678,9 +875,9 @@ async def run_tests(cdp, page_errors):
           len(real_errors) == 0, "; ".join(real_errors[:3]) or "clean")
 
     # ------------------------------------------------------------------
-    # 14. Tidy up test fixtures copied into the site root
+    # 18. Tidy up test fixtures copied into the site root
     # ------------------------------------------------------------------
-    for fixture in (".tetra.stl", "test_cube.stl"):
+    for fixture in (".tetra.stl", "test_cube.stl", "broken_cube.stl"):
         path = os.path.join(SITE_ROOT, fixture)
         if os.path.isfile(path):
             os.remove(path)

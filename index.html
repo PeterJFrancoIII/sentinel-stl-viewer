@@ -81,6 +81,16 @@
   #dropzone.dragover { border-color: var(--accent); color: var(--text); }
   #stats { color: var(--text-dim); line-height: 1.7; word-break: break-all; }
   #stats b { color: var(--text); font-weight: 600; }
+  #healthBox { margin-top: 8px; }
+  #healthSummary {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; border-radius: 6px; font-weight: 600; font-size: 12px;
+  }
+  #healthSummary.ok { background: rgba(46, 160, 67, 0.15); color: #56d364; border: 1px solid rgba(46, 160, 67, 0.35); }
+  #healthSummary.warn { background: rgba(210, 153, 34, 0.15); color: #e3b341; border: 1px solid rgba(210, 153, 34, 0.35); }
+  #healthSummary.bad { background: rgba(218, 54, 51, 0.15); color: #ff7b72; border: 1px solid rgba(218, 54, 51, 0.35); }
+  #healthDetail { margin: 6px 0 0; padding-left: 18px; color: var(--text-dim); line-height: 1.6; }
+  #healthDetail li { margin: 2px 0; }
   #help { color: var(--text-dim); line-height: 1.7; }
   #help b { color: var(--text); }
   #toast {
@@ -193,6 +203,11 @@
   <div id="infoSection" hidden>
     <h2>Model</h2>
     <div id="stats"></div>
+    <div id="healthBox" hidden>
+      <div id="healthSummary"></div>
+      <ul id="healthDetail"></ul>
+    </div>
+    <button class="secondary" id="copyDimsBtn" style="margin-top:8px">Copy dimensions</button>
   </div>
 
   <h2>Display</h2>
@@ -357,6 +372,8 @@ scene.add(fillLight);
 const grid = new THREE.GridHelper(100, 20, 0x3a3f4a, 0x262a32);
 scene.add(grid);
 
+let lastHealth = null; // most recent analyzeMesh() result (for tests)
+
 // Section planes: each keeps the half-space "coordinate <= slider value".
 // A constant far outside the model disables clipping for that axis.
 const clipPlanes = [
@@ -447,6 +464,8 @@ function updateColor() {
   }
 }
 
+let lastModel = null; // { name, size: Vector3 } of the loaded model, in its own units
+
 function loadSTL(buffer, name) {
   let geo;
   try {
@@ -455,7 +474,119 @@ function loadSTL(buffer, name) {
     showToast('Could not parse STL: ' + err.message);
     return;
   }
+  // Analyse the mesh as it arrived, before any display transforms.
+  const health = analyzeMesh(geo);
   loadGeometry(geo, name);
+  renderHealth(health);
+}
+
+// ---------- Mesh health analysis ----------
+// Pure client-side checks a slicer would care about: watertightness (every
+// edge shared by exactly two triangles), non-manifold edges, duplicate and
+// degenerate triangles, and inconsistent face winding. Runs on the raw
+// parsed geometry; O(triangles) with a hash map, no dependencies.
+function analyzeMesh(geo) {
+  const pos = geo.attributes.position;
+  const triCount = Math.floor(pos.count / 3);
+  const result = {
+    triangles: triCount,
+    watertight: true,
+    boundaryEdges: 0,      // edges used by exactly 1 triangle (holes)
+    nonManifoldEdges: 0,   // edges used by 3+ triangles
+    duplicateTriangles: 0,
+    degenerateTriangles: 0,
+    flippedTriangles: 0,   // winding disagrees with the stored facet normal
+    noNormals: !geo.attributes.normal,
+  };
+  if (triCount === 0) { result.watertight = false; return result; }
+
+  // Quantise vertices to a grid so shared corners compare equal despite
+  // float noise. Scale is relative to the model's own extent.
+  geo.computeBoundingBox();
+  const size = new THREE.Vector3();
+  geo.boundingBox.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z, 1e-9);
+  const q = 1e5 / maxDim; // ~1e-5 of the model extent per grid cell
+  const keyOf = (i) => {
+    const x = Math.round(pos.getX(i) * q);
+    const y = Math.round(pos.getY(i) * q);
+    const z = Math.round(pos.getZ(i) * q);
+    return x + ',' + y + ',' + z;
+  };
+
+  // Edge usage: key "vertexA|vertexB" (sorted) -> count
+  const edges = new Map();
+  const seenTriangles = new Set();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), n = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = t * 3, i1 = i0 + 1, i2 = i0 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1);
+    c.fromBufferAttribute(pos, i2);
+
+    // Degenerate: zero-area triangle (repeated or collinear vertices)
+    ab.subVectors(b, a); ac.subVectors(c, a);
+    n.crossVectors(ab, ac);
+    if (n.length() < 1e-9 * maxDim * maxDim) result.degenerateTriangles++;
+
+    // Duplicate triangle: same three quantised corners in any order
+    const ks = [keyOf(i0), keyOf(i1), keyOf(i2)].sort().join('|');
+    if (seenTriangles.has(ks)) result.duplicateTriangles++;
+    else seenTriangles.add(ks);
+
+    // Winding vs stored normal (STL facets carry their own normal)
+    if (geo.attributes.normal && !result.noNormals) {
+      const fn = new THREE.Vector3().fromBufferAttribute(geo.attributes.normal, i0);
+      if (fn.lengthSq() > 0.5 && n.dot(fn) < 0) result.flippedTriangles++;
+    }
+
+    // Edge usage
+    const k0 = keyOf(i0), k1 = keyOf(i1), k2 = keyOf(i2);
+    for (const [u, v] of [[k0, k1], [k1, k2], [k2, k0]]) {
+      if (u === v) continue; // degenerate edge, skip
+      const ekey = u < v ? u + '|' + v : v + '|' + u;
+      edges.set(ekey, (edges.get(ekey) || 0) + 1);
+    }
+  }
+
+  for (const count of edges.values()) {
+    if (count === 1) result.boundaryEdges++;
+    else if (count > 2) result.nonManifoldEdges++;
+  }
+  result.watertight = result.boundaryEdges === 0 &&
+                       result.nonManifoldEdges === 0 &&
+                       result.degenerateTriangles === 0;
+  return result;
+}
+
+function renderHealth(h) {
+  lastHealth = h; // exposed via window.__viewer for tests
+  const box = document.getElementById('healthBox');
+  const summary = document.getElementById('healthSummary');
+  const detail = document.getElementById('healthDetail');
+  if (!box) return;
+  box.hidden = false;
+
+  const problems = [];
+  if (h.boundaryEdges > 0) problems.push(`${h.boundaryEdges} boundary edge${h.boundaryEdges === 1 ? '' : 's'} (holes)`);
+  if (h.nonManifoldEdges > 0) problems.push(`${h.nonManifoldEdges} non-manifold edge${h.nonManifoldEdges === 1 ? '' : 's'}`);
+  if (h.degenerateTriangles > 0) problems.push(`${h.degenerateTriangles} degenerate triangle${h.degenerateTriangles === 1 ? '' : 's'}`);
+  if (h.duplicateTriangles > 0) problems.push(`${h.duplicateTriangles} duplicate triangle${h.duplicateTriangles === 1 ? '' : 's'}`);
+  if (h.flippedTriangles > 0) problems.push(`${h.flippedTriangles} flipped triangle${h.flippedTriangles === 1 ? '' : 's'}`);
+
+  summary.className = '';
+  if (problems.length === 0) {
+    summary.classList.add('ok');
+    summary.textContent = '✓ Mesh healthy — watertight';
+    detail.innerHTML = '';
+  } else {
+    const severe = h.boundaryEdges > 0 || h.nonManifoldEdges > 0;
+    summary.classList.add(severe ? 'bad' : 'warn');
+    summary.textContent = severe ? '✗ Mesh has defects' : '! Mesh has minor issues';
+    detail.innerHTML = problems.map((p) => `<li>${p}</li>`).join('');
+  }
 }
 
 function loadGeometry(geo, name) {
@@ -501,6 +632,7 @@ function loadGeometry(geo, name) {
   const boxSize = new THREE.Vector3();
   geo.boundingBox.getSize(boxSize);
   boxSize.multiplyScalar(1 / scale);
+  lastModel = { name, size: boxSize.clone() };
   document.getElementById('infoSection').hidden = false;
   document.getElementById('stats').innerHTML =
     `<b>${name}</b><br>` +
@@ -613,16 +745,41 @@ const zoomSpeed = document.getElementById('zoomSpeed');
 const materialModeSel = document.getElementById('materialMode');
 const viewPreset = document.getElementById('viewPreset');
 
-colorPicker.addEventListener('input', updateColor);
-edgesToggle.addEventListener('change', applyMaterial);
-gridToggle.addEventListener('change', () => { grid.visible = gridToggle.checked; });
-rotateToggle.addEventListener('change', () => { controls.autoRotate = rotateToggle.checked; });
+colorPicker.addEventListener('input', () => { updateColor(); savePrefs(); });
+edgesToggle.addEventListener('change', () => { applyMaterial(); savePrefs(); });
+gridToggle.addEventListener('change', () => { grid.visible = gridToggle.checked; savePrefs(); });
+rotateToggle.addEventListener('change', () => { controls.autoRotate = rotateToggle.checked; savePrefs(); });
 rotateSpeed.addEventListener('input', () => { controls.autoRotateSpeed = parseFloat(rotateSpeed.value); });
 zoomSpeed.addEventListener('input', () => { controls.zoomSpeed = parseFloat(zoomSpeed.value); });
-materialModeSel.addEventListener('change', applyMaterial);
+materialModeSel.addEventListener('change', () => { applyMaterial(); savePrefs(); });
 document.getElementById('fitBtn').addEventListener('click', () => fitToScreen());
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('shotBtn').addEventListener('click', takeScreenshot);
+document.getElementById('copyDimsBtn').addEventListener('click', copyDimensions);
+
+function copyDimensions() {
+  if (!lastModel) return;
+  const s = lastModel.size;
+  const text = `${s.x.toPrecision(6)} × ${s.y.toPrecision(6)} × ${s.z.toPrecision(6)} (model units)`;
+  const done = () => showToast('Dimensions copied: ' + text);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); done(); }
+  catch (e) { showToast('Could not copy dimensions'); }
+  document.body.removeChild(ta);
+}
 viewPreset.addEventListener('change', () => { if (viewPreset.value) { setView(viewPreset.value); viewPreset.selectedIndex = 0; } });
 
 // Clipping
@@ -644,10 +801,52 @@ function updateClipping() {
   }
 }
 
-clipToggle.addEventListener('change', updateClipping);
-clipX.addEventListener('input', updateClipping);
-clipY.addEventListener('input', updateClipping);
-clipZ.addEventListener('input', updateClipping);
+clipToggle.addEventListener('change', () => { updateClipping(); savePrefs(); });
+clipX.addEventListener('input', () => { updateClipping(); savePrefs(); });
+clipY.addEventListener('input', () => { updateClipping(); savePrefs(); });
+clipZ.addEventListener('input', () => { updateClipping(); savePrefs(); });
+
+// ---------- Preferences (localStorage) ----------
+// Remember display choices between visits. Only UI state is stored; models
+// are never persisted. Fails silently when storage is unavailable.
+const PREFS_KEY = 'sentinel-stl-viewer.prefs.v1';
+
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({
+      mode: materialModeSel.value,
+      color: colorPicker.value,
+      edges: edgesToggle.checked,
+      grid: gridToggle.checked,
+      rotate: rotateToggle.checked,
+      rotateSpeed: rotateSpeed.value,
+      zoomSpeed: zoomSpeed.value,
+      clip: { on: clipToggle.checked, x: clipX.value, y: clipY.value, z: clipZ.value },
+    }));
+  } catch (e) { /* storage unavailable — preferences are optional */ }
+}
+
+function loadPrefs() {
+  let p;
+  try { p = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch (e) { return; }
+  if (!p || typeof p !== 'object') return;
+  if (p.mode) materialModeSel.value = p.mode;
+  if (p.color) colorPicker.value = p.color;
+  if (typeof p.edges === 'boolean') edgesToggle.checked = p.edges;
+  if (typeof p.grid === 'boolean') { gridToggle.checked = p.grid; grid.visible = p.grid; }
+  if (typeof p.rotate === 'boolean') { rotateToggle.checked = p.rotate; controls.autoRotate = p.rotate; }
+  if (p.rotateSpeed) { rotateSpeed.value = p.rotateSpeed; controls.autoRotateSpeed = parseFloat(p.rotateSpeed); }
+  if (p.zoomSpeed) { zoomSpeed.value = p.zoomSpeed; controls.zoomSpeed = parseFloat(p.zoomSpeed); }
+  if (p.clip) {
+    clipToggle.checked = !!p.clip.on;
+    if (p.clip.x) clipX.value = p.clip.x;
+    if (p.clip.y) clipY.value = p.clip.y;
+    if (p.clip.z) clipZ.value = p.clip.z;
+    updateClipping();
+  }
+  updateColor();
+  applyMaterial();
+}
 
 function takeScreenshot() {
   renderer.render(scene, camera); // ensure the buffer is up to date
@@ -676,9 +875,26 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       rotateToggle.checked = !rotateToggle.checked;
       controls.autoRotate = rotateToggle.checked;
+      savePrefs();
       break;
+    // Arrow keys: fine rotation nudges around the current target.
+    case 'arrowleft':  nudgeOrbit(-NUDGE, 0); break;
+    case 'arrowright': nudgeOrbit(NUDGE, 0); break;
+    case 'arrowup':    nudgeOrbit(0, NUDGE); break;
+    case 'arrowdown':  nudgeOrbit(0, -NUDGE); break;
   }
 });
+
+const NUDGE = 0.05; // radians per arrow-key press
+function nudgeOrbit(azimuth, polar) {
+  if (!mesh) return;
+  const offset = camera.position.clone().sub(controls.target);
+  const sph = new THREE.Spherical().setFromVector3(offset);
+  sph.theta -= azimuth;
+  sph.phi = THREE.MathUtils.clamp(sph.phi - polar, 0.01, Math.PI - 0.01);
+  camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(sph));
+  controls.update();
+}
 
 // ---------- Resize + render loop ----------
 function resize() {
@@ -692,12 +908,16 @@ resize();
 
 camera.position.set(60, 45, 60);
 
+// Apply saved display preferences before the first frame renders.
+loadPrefs();
+
 // Show the demo model at startup so the viewer isn't empty.
 (function loadDemo() {
   const positions = new Float32Array(makeDemoGeometry());
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   loadGeometry(geo, 'demo: cube');
+  renderHealth(analyzeMesh(geo));
 })();
 
 // Test/automation hook: exposes viewer state for the functional test suite.
@@ -710,6 +930,7 @@ window.__viewer = {
   get materials() { return materials; },
   get grid() { return grid; },
   get clipPlanes() { return clipPlanes; },
+  get lastHealth() { return lastHealth; },
 };
 
 const clock = new THREE.Clock();

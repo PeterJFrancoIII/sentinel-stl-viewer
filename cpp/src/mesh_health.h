@@ -1,0 +1,57 @@
+// mesh_health.h — production mesh-health analysis for the STL viewer.
+//
+// C++ port of analyzeMesh() in index.html (the dev version is the source of
+// truth per GOVERNANCE.md Rule 5). Same algorithm, same quantisation grid,
+// same thresholds — the two must agree on every shared test fixture.
+//
+// No external dependencies: standard library only. Compiled to WASM with
+// Emscripten for the hosted build; compiled natively by the parity harness.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace sentinel {
+
+// One triangle of a parsed mesh. Vertices are raw model-space coordinates
+// (the STL file's own units); normals are the facet normals stored in the
+// file, or {0,0,0} when the STL ships none.
+struct Triangle {
+    float ax, ay, az;
+    float bx, by, bz;
+    float cx, cy, cz;
+    float nx, ny, nz;
+    bool has_normal = true;
+};
+
+// The verdict produced by analyze_mesh(). Field names and semantics match
+// the JavaScript object returned by analyzeMesh() exactly.
+struct MeshHealth {
+    uint64_t triangles = 0;
+    bool watertight = true;
+    uint64_t boundary_edges = 0;       // edges used by exactly 1 triangle (holes)
+    uint64_t non_manifold_edges = 0;   // edges used by 3+ triangles
+    uint64_t duplicate_triangles = 0;
+    uint64_t degenerate_triangles = 0; // zero-area (repeated/collinear vertices)
+    uint64_t flipped_triangles = 0;    // winding disagrees with stored normal
+    bool no_normals = true;            // file shipped no facet normals
+};
+
+// Parse an STL file (binary or ASCII, auto-detected). Returns false and
+// leaves `error` set on I/O or format problems.
+bool load_stl(const std::string& path, std::vector<Triangle>& out,
+              std::string& error);
+
+// Analyse a parsed mesh. Pure computation: no I/O, no allocation surprises
+// beyond the hash map; O(n) in triangle count.
+MeshHealth analyze_mesh(const std::vector<Triangle>& triangles);
+
+// Convenience: load + analyse in one call.
+MeshHealth inspect_stl(const std::string& path, std::string& error);
+
+// Serialise a health report the way the dev UI renders it, for parity
+// comparison against the Python reference (dev/reference_health.py).
+std::string to_json(const MeshHealth& h);
+
+} // namespace sentinel

@@ -20,12 +20,24 @@ like?"* — without opening a full CAD package.
   points, for reading geometry under different lighting conditions.
 - **Inspection aids** — adjustable material colour, a feature-edge overlay, a
   ground grid for scale, and auto-rotate.
+- **Mesh health report** — every loaded model is checked for the defects a
+  slicer cares about: watertightness, boundary edges (holes), non-manifold
+  edges, duplicate triangles, degenerate (zero-area) triangles, and flipped
+  faces (winding that disagrees with the stored normal). The verdict is shown
+  in the model panel: green when healthy, amber for minor issues, red for
+  holes or non-manifold geometry, with a per-defect breakdown.
 - **Sectioning** — clipping planes on X, Y and Z to cut into the model and
   inspect walls, holes and internal geometry.
 - **Standard views** — front/back/left/right/top/bottom/iso presets, plus
   fit-to-screen and reset.
+- **Copy dimensions** — one click copies the model's bounding-box size (in the
+  file's own units) to the clipboard.
 - **Export** — save the current viewport as a PNG.
-- **Keyboard shortcuts** — `F` fit, `R` reset, `W` wireframe, `Space` rotate.
+- **Keyboard shortcuts** — `F` fit, `R` reset, `W` wireframe, `Space` rotate,
+  arrow keys for fine rotation nudges around the current target.
+- **Remembered preferences** — shading mode, colour, overlays, grid, rotation
+  speed and clipping are stored in `localStorage` and restored on the next
+  visit. Only UI state is persisted; models are never saved.
 
 Models are auto-centred and scaled to a consistent view size, while reported
 dimensions always remain in the file's own units.
@@ -40,10 +52,12 @@ visitor's browser:
 | --- | --- |
 | Reading the STL file | Browser `FileReader` |
 | Parsing binary/ASCII STL | Browser (JavaScript, `STLLoader.js`) |
+| Mesh health analysis | Browser (JavaScript, `analyzeMesh()`) |
 | Geometry processing (centring, scaling, normals) | Browser (three.js, on the GPU/CPU) |
 | Rendering and camera math | Browser (WebGL) |
 | Section clipping | Browser (WebGL clipping planes) |
 | PNG export | Browser (canvas → PNG, downloaded locally) |
+| Preference persistence | Browser `localStorage` |
 
 **Consequences of this design:**
 
@@ -92,9 +106,12 @@ The `dev/` folder holds everything that is *not* part of the deployed site:
 | File | Purpose |
 | --- | --- |
 | `check_viewer.py` | Static checks: DOM IDs resolve, brackets balance, imports resolve, demo geometry is well-formed. |
-| `test_viewer.py` | Full functional suite (46 checks) driving headless Edge over the DevTools protocol. |
+| `test_viewer.py` | Full functional suite (66 checks) driving headless Edge over the DevTools protocol. |
+| `reference_health.py` | Python mirror of the in-page mesh analyzer; source of the expected verdicts and a `--json` mode for the C++ parity harness. |
 | `make_test_stl.py` | Generates a sample watertight cube with self-checks. |
+| `make_broken_stl.py` | Generates `broken_cube.stl`: a cube with a hole, a duplicate and a degenerate triangle. |
 | `test_cube.stl` | A 20 mm cube for smoke-testing. |
+| `broken_cube.stl` | A 13-triangle defective cube for health-report testing. |
 
 Run from `dev/`:
 
@@ -104,8 +121,16 @@ python test_viewer.py    # functional suite (needs Edge + the websockets package
 ```
 
 The viewer exposes a small inert `window.__viewer` hook (camera, controls,
-mesh, materials, clip planes) that the test suite reads to assert on exact
-state rather than guessing from pixels.
+mesh, materials, clip planes, and the latest `lastHealth` verdict) that the
+test suite reads to assert on exact state rather than guessing from pixels.
+
+## Two-version model
+
+See `GOVERNANCE.md`. In short: the Python-side tree in `dev/` plus the browser
+build under active development is the **development version** (rapid R&D);
+`cpp/` is the **production version** (C++, compiled to WebAssembly for the
+website). New features land in dev first, are documented here, and are only
+then ported to C++ with a matching parity test.
 
 ## Known limitations
 
@@ -120,7 +145,8 @@ state rather than guessing from pixels.
   trade-off is that genuinely thin sheets can look slightly flat.
 - **Single object** — multi-solid ASCII STLs are merged into one mesh rather
   than becoming separately selectable objects.
-- **No measurement** — there is no dimensioning, annotation, or re-export tool.
+- **No measurement** — there is no dimensioning, annotation, or re-export tool;
+  the health report reports defects, it does not repair them.
 
 ## Licence / attribution
 

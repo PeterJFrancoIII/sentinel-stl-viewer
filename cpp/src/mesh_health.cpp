@@ -1,0 +1,330 @@
+// mesh_health.cpp — production implementation. Mirrors index.html's
+// analyzeMesh(): quantise vertices to a relative grid, count edge usage,
+// detect holes / non-manifold edges / duplicates / degenerates / flips.
+#include "mesh_health.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace sentinel {
+namespace {
+
+// A quantised vertex key. Grid scale is relative to the model's own extent,
+// exactly like the JS version (q = 1e5 / maxDim).
+struct VertexKey {
+    int64_t x, y, z;
+    bool operator==(const VertexKey& o) const {
+        return x == o.x && y == o.y && z == o.z;
+    }
+};
+
+struct VertexKeyHash {
+    std::size_t operator()(const VertexKey& k) const {
+        // FNV-1a over the three coordinates; cheap and well-distributed.
+        std::size_t h = 1469598103934665603ull;
+        auto mix = [&h](int64_t v) {
+            unsigned char bytes[8];
+            std::memcpy(bytes, &v, 8);
+            for (unsigned char b : bytes) {
+                h ^= b;
+                h *= 1099511628211ull;
+            }
+        };
+        mix(k.x); mix(k.y); mix(k.z);
+        return h;
+    }
+};
+
+struct EdgeKey {
+    VertexKey a, b; // sorted so (u,v) and (v,u) hash alike
+    bool operator==(const EdgeKey& o) const {
+        return a == o.a && b == o.b;
+    }
+};
+
+struct EdgeKeyHash {
+    std::size_t operator()(const EdgeKey& e) const {
+        return VertexKeyHash{}(e.a) * 31 + VertexKeyHash{}(e.b);
+    }
+};
+
+struct TriKey {
+    // Three quantised corners, sorted — duplicates in any winding match.
+    VertexKey v[3];
+    bool operator==(const TriKey& o) const {
+        return v[0] == o.v[0] && v[1] == o.v[1] && v[2] == o.v[2];
+    }
+};
+
+struct TriKeyHash {
+    std::size_t operator()(const TriKey& t) const {
+        return VertexKeyHash{}(t.v[0]) * 31 * 31
+             + VertexKeyHash{}(t.v[1]) * 31
+             + VertexKeyHash{}(t.v[2]);
+    }
+};
+
+std::array<float, 3> sub(const float* a, const float* b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+std::array<float, 3> cross(const std::array<float, 3>& u,
+                           const std::array<float, 3>& w) {
+    return {u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0]};
+}
+
+float dot(const std::array<float, 3>& a, const std::array<float, 3>& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+float length(const std::array<float, 3>& a) {
+    return std::sqrt(dot(a, a));
+}
+
+bool looks_ascii(const std::string& data) {
+    // Binary STLs start with an 80-byte header that may say "solid", so the
+    // ASCII check looks for the facet/vertex keywords in the first block.
+    // A binary STL's triangle count (bytes 80-83) must also be consistent
+    // with the file size, or the file is not a well-formed binary STL.
+    const size_t n = std::min<size_t>(data.size(), 512);
+    std::string head(data, 0, n);
+    std::transform(head.begin(), head.end(), head.begin(),
+                   [](unsigned char c) { return static_cast<char>(
+                       std::tolower(c)); });
+    if (head.find("facet") == std::string::npos
+        || head.find("vertex") == std::string::npos) {
+        return false;
+    }
+    if (data.size() >= 84) {
+        const unsigned char* p =
+            reinterpret_cast<const unsigned char*>(data.data());
+        const uint64_t count = static_cast<uint64_t>(p[80])
+                             | (static_cast<uint64_t>(p[81]) << 8)
+                             | (static_cast<uint64_t>(p[82]) << 16)
+                             | (static_cast<uint64_t>(p[83]) << 24);
+        // A plausible binary STL holds exactly 84 + 50*count bytes.
+        if (data.size() == 84 + count * 50) return false;
+    }
+    return true;
+}
+
+bool parse_ascii(const std::string& data, std::vector<Triangle>& out) {
+    std::istringstream in(data);
+    std::string line;
+    bool in_facet = false;
+    Triangle cur;
+    int vertex_i = 0;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line);
+        std::string word;
+        ls >> word;
+        if (word == "facet") {
+            // Token layout: "facet" "normal" <nx> <ny> <nz>
+            std::string kw;
+            ls >> kw; // the literal word "normal"
+            float n[3];
+            ls >> n[0] >> n[1] >> n[2];
+            cur = Triangle{};
+            cur.nx = n[0]; cur.ny = n[1]; cur.nz = n[2];
+            in_facet = true;
+            vertex_i = 0;
+        } else if (word == "vertex" && in_facet) {
+            float p[3];
+            ls >> p[0] >> p[1] >> p[2];
+            float* dst = vertex_i == 0 ? &cur.ax
+                        : vertex_i == 1 ? &cur.bx : &cur.cx;
+            dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2];
+            ++vertex_i;
+        } else if (word == "endfacet") {
+            out.push_back(cur);
+            in_facet = false;
+        }
+    }
+    return !out.empty();
+}
+
+bool parse_binary(const std::string& data, std::vector<Triangle>& out) {
+    if (data.size() < 84) return false;
+    const unsigned char* p =
+        reinterpret_cast<const unsigned char*>(data.data());
+    auto u32 = [&](size_t off) {
+        return static_cast<uint32_t>(p[off])
+             | (static_cast<uint32_t>(p[off + 1]) << 8)
+             | (static_cast<uint32_t>(p[off + 2]) << 16)
+             | (static_cast<uint32_t>(p[off + 3]) << 24);
+    };
+    auto f32 = [&](size_t off) {
+        float f;
+        std::memcpy(&f, p + off, 4);
+        return f;
+    };
+    const uint64_t count = u32(80);
+    if (data.size() < 84 + count * 50) return false;
+    out.resize(count);
+    for (uint64_t i = 0; i < count; ++i) {
+        const size_t off = 84 + i * 50;
+        Triangle& t = out[i];
+        t.nx = f32(off); t.ny = f32(off + 4); t.nz = f32(off + 8);
+        t.ax = f32(off + 12); t.ay = f32(off + 16); t.az = f32(off + 20);
+        t.bx = f32(off + 24); t.by = f32(off + 28); t.bz = f32(off + 32);
+        t.cx = f32(off + 36); t.cy = f32(off + 40); t.cz = f32(off + 44);
+    }
+    return true;
+}
+
+} // namespace
+
+bool load_stl(const std::string& path, std::vector<Triangle>& out,
+              std::string& error) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::ostringstream ss;
+    ss << file.rdbuf();
+    const std::string data = ss.str();
+    if (data.empty()) {
+        error = "empty file " + path;
+        return false;
+    }
+    out.clear();
+    if (looks_ascii(data)) {
+        if (!parse_ascii(data, out)) {
+            error = "no triangles found in " + path;
+            return false;
+        }
+        return true;
+    }
+    if (!parse_binary(data, out)) {
+        error = "malformed binary STL " + path;
+        return false;
+    }
+    return true;
+}
+
+MeshHealth analyze_mesh(const std::vector<Triangle>& triangles) {
+    MeshHealth h;
+    h.triangles = triangles.size();
+    if (triangles.empty()) {
+        h.watertight = false;
+        return h;
+    }
+
+    // Extent of the whole model, so the quantisation grid is relative to it.
+    float minv[3] = {std::numeric_limits<float>::max(),
+                     std::numeric_limits<float>::max(),
+                     std::numeric_limits<float>::max()};
+    float maxv[3] = {-std::numeric_limits<float>::max(),
+                     -std::numeric_limits<float>::max(),
+                     -std::numeric_limits<float>::max()};
+    for (const Triangle& t : triangles) {
+        const float pts[9] = {t.ax, t.ay, t.az, t.bx, t.by, t.bz,
+                              t.cx, t.cy, t.cz};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                const float v = pts[i * 3 + j];
+                minv[j] = std::min(minv[j], v);
+                maxv[j] = std::max(maxv[j], v);
+            }
+        }
+    }
+    const double max_dim = std::max(
+        {static_cast<double>(maxv[0] - minv[0]),
+         static_cast<double>(maxv[1] - minv[1]),
+         static_cast<double>(maxv[2] - minv[2]), 1e-9});
+    const double q = 1e5 / max_dim; // ~1e-5 of the model extent per cell
+
+    auto key_of = [&](const float* v) {
+        VertexKey k;
+        k.x = static_cast<int64_t>(std::lround(v[0] * q));
+        k.y = static_cast<int64_t>(std::lround(v[1] * q));
+        k.z = static_cast<int64_t>(std::lround(v[2] * q));
+        return k;
+    };
+
+    std::unordered_map<EdgeKey, uint32_t, EdgeKeyHash> edges;
+    std::unordered_set<TriKey, TriKeyHash> seen;
+    bool any_normals = false;
+    for (const Triangle& t : triangles) any_normals = any_normals || t.has_normal;
+    h.no_normals = !any_normals;
+
+    for (const Triangle& t : triangles) {
+        const float a[3] = {t.ax, t.ay, t.az};
+        const float b[3] = {t.bx, t.by, t.bz};
+        const float c[3] = {t.cx, t.cy, t.cz};
+        const std::array<float, 3> n = cross(sub(b, a), sub(c, a));
+
+        // Degenerate: zero area.
+        if (length(n) < 1e-9 * max_dim * max_dim) ++h.degenerate_triangles;
+
+        // Duplicate: same three quantised corners in any order.
+        VertexKey raw[3] = {key_of(a), key_of(b), key_of(c)};
+        TriKey tk{raw[0], raw[1], raw[2]};
+        std::sort(std::begin(tk.v), std::end(tk.v),
+                  [](const VertexKey& u, const VertexKey& v) {
+                      if (u.x != v.x) return u.x < v.x;
+                      if (u.y != v.y) return u.y < v.y;
+                      return u.z < v.z;
+                  });
+        if (!seen.insert(tk).second) ++h.duplicate_triangles;
+
+        // Winding vs stored normal. Matches the JS threshold exactly:
+        // |n|^2 > 0.5 (n is the unit-length stored normal) and n . winding < 0.
+        if (t.has_normal) {
+            const std::array<float, 3> fn = {t.nx, t.ny, t.nz};
+            if (dot(fn, fn) > 0.5f && dot(n, fn) < 0) ++h.flipped_triangles;
+        }
+
+        // Edge usage: the triangle's own edges (a-b, b-c, c-a).
+        for (int i = 0; i < 3; ++i) {
+            const VertexKey& u = raw[i];
+            const VertexKey& v = raw[(i + 1) % 3];
+            if (u == v) continue; // degenerate edge, skipped (as in the JS)
+            EdgeKey e;
+            e.a = (std::memcmp(&u, &v, sizeof(VertexKey)) <= 0) ? u : v;
+            e.b = (e.a == u) ? v : u;
+            ++edges[e];
+        }
+    }
+
+    for (const auto& [e, count] : edges) {
+        if (count == 1) ++h.boundary_edges;
+        else if (count > 2) ++h.non_manifold_edges;
+    }
+    h.watertight = h.boundary_edges == 0 && h.non_manifold_edges == 0
+                && h.degenerate_triangles == 0;
+    return h;
+}
+
+MeshHealth inspect_stl(const std::string& path, std::string& error) {
+    std::vector<Triangle> tris;
+    if (!load_stl(path, tris, error)) return MeshHealth{};
+    return analyze_mesh(tris);
+}
+
+std::string to_json(const MeshHealth& h) {
+    std::ostringstream os;
+    os << "{\"triangles\":" << h.triangles
+       << ",\"watertight\":" << (h.watertight ? "true" : "false")
+       << ",\"boundaryEdges\":" << h.boundary_edges
+       << ",\"nonManifoldEdges\":" << h.non_manifold_edges
+       << ",\"duplicateTriangles\":" << h.duplicate_triangles
+       << ",\"degenerateTriangles\":" << h.degenerate_triangles
+       << ",\"flippedTriangles\":" << h.flipped_triangles
+       << ",\"noNormals\":" << (h.no_normals ? "true" : "false") << "}";
+    return os.str();
+}
+
+} // namespace sentinel

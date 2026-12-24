@@ -8,6 +8,16 @@ dev/*.log
 # (the tracked sample model) is not ignored by mistake.
 /.tetra.stl
 /test_cube.stl
+/flipped_probe.stl
+
+# C++ build artefacts (native + Emscripten/WASM)
+cpp/build/
+cpp/build-wasm/
+*.obj
+*.exe
+*.wasm
+*.js.mem
+*.wasm.map
 
 # Redistribution artefacts, if someone builds them inside the repo.
 *.bundle

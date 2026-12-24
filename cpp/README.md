@@ -1,0 +1,83 @@
+# C++ Production Version
+
+This is the **production** implementation of the STL viewer's mesh-health
+analysis, per `GOVERNANCE.md`. The dev version (`index.html` + `dev/`) is the
+source of truth for behaviour; this directory mirrors its *validated* logic in
+C++ for compilation to WebAssembly and deployment to the website.
+
+## What it does
+
+`src/mesh_health.cpp` implements the same analysis as `analyzeMesh()` in
+`index.html`:
+
+- **Watertightness** — every edge shared by exactly two triangles
+- **Boundary edges** — edges used by one triangle (holes)
+- **Non-manifold edges** — edges used by three or more triangles
+- **Duplicate triangles** — identical quantised corners in any winding
+- **Degenerate triangles** — zero area (repeated or collinear vertices)
+- **Flipped triangles** — winding disagrees with the stored facet normal
+
+It parses both binary and ASCII STL (auto-detected) with no external
+dependencies — standard C++17 only.
+
+## Building and testing (native)
+
+The parity harness (`test/test_mesh_health.cpp`) asserts that the C++ verdicts
+match the shared expected values in `test/expected_verdicts.h`, which mirror
+the output of `dev/reference_health.py`.
+
+With CMake:
+
+```sh
+cmake -S cpp -B cpp/build
+cmake --build cpp/build
+ctest --test-dir cpp/build --output-on-failure
+```
+
+On Windows with Visual Studio Build Tools (no CMake required):
+
+```sh
+python cpp/run_cpp_tests.py
+```
+
+Both must print `0 failed`. Any divergence between the C++ and the reference
+is a bug in whichever drifted (GOVERNANCE.md Rule 3).
+
+## Fixtures
+
+| Fixture | Location | Purpose |
+| --- | --- | --- |
+| `test_cube.stl` | `dev/` | healthy closed cube (ASCII) |
+| `broken_cube.stl` | `dev/` | hole + duplicate + degenerate (binary) |
+| `flipped_probe.stl` | `cpp/test/` | winding vs normal disagreement |
+
+Expected verdicts are regenerated with:
+
+```sh
+python dev/reference_health.py dev/test_cube.stl dev/broken_cube.stl cpp/test/flipped_probe.stl
+```
+
+## WebAssembly build (deployment)
+
+The hosted site is served as static files; the C++ version is compiled to WASM
+with [Emscripten](https://emscripten.org) so the same analysis runs in the
+browser without a backend (Rule 4 — the user's machine does all computation).
+
+```sh
+emcmake cmake -S cpp -B cpp/build-wasm
+cmake --build cpp/build-wasm
+```
+
+The resulting `.wasm` + JS glue is loaded by the site in place of (or
+alongside) the JavaScript analyzer. Emscripten is a **build-time** dependency
+only — end users never install it.
+
+## Promotion checklist (GOVERNANCE.md Rule 2)
+
+A feature may be ported here only when:
+
+1. it is implemented and passing its checks in the dev version,
+2. its behaviour is described in `PURPOSE.md` or `GOVERNANCE.md`, and
+3. a test fixture exists in `dev/` (or `cpp/test/`) exercising it.
+
+Then: port → add the C++ harness case → run both suites → they must match.
