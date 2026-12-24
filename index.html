@@ -91,6 +91,13 @@
   #healthSummary.bad { background: rgba(218, 54, 51, 0.15); color: #ff7b72; border: 1px solid rgba(218, 54, 51, 0.35); }
   #healthDetail { margin: 6px 0 0; padding-left: 18px; color: var(--text-dim); line-height: 1.6; }
   #healthDetail li { margin: 2px 0; }
+  #metricsBox { margin-top: 8px; color: var(--text-dim); line-height: 1.7; }
+  #metricsBox b { color: var(--text); }
+  #metricsNote { margin-top: 4px; font-size: 11px; }
+  #measureBox { margin-top: 8px; }
+  #measureResult { margin-top: 6px; color: var(--text); }
+  #measureResult small { display: block; margin-top: 3px; color: var(--text-dim); }
+  .checkbox.inline { display: inline-flex; width: auto; margin: 0; }
   #help { color: var(--text-dim); line-height: 1.7; }
   #help b { color: var(--text); }
   #toast {
@@ -208,6 +215,15 @@
       <ul id="healthDetail"></ul>
     </div>
     <button class="secondary" id="copyDimsBtn" style="margin-top:8px">Copy dimensions</button>
+    <div id="metricsBox" hidden>
+      <div id="metrics"></div>
+      <div id="metricsNote"></div>
+    </div>
+    <div id="measureBox">
+      <label class="checkbox inline"><input type="checkbox" id="measureToggle"> Measure distance</label>
+      <button class="secondary" id="clearMeasureBtn" style="margin-top:8px">Clear measurement</button>
+      <div id="measureResult" role="status" aria-live="polite">Click two points on the model.</div>
+    </div>
   </div>
 
   <h2>Display</h2>
@@ -303,7 +319,7 @@
     </p>
     <ul>
       <li><strong>Formats:</strong> Binary and ASCII <code>.stl</code> (stereolithography) files from Fusion 360, SolidWorks, Blender, FreeCAD, OpenSCAD, Tinkercad, Thingiverse, and Printables.</li>
-      <li><strong>Inspection tools:</strong> Solid, Matcap, Wireframe, and Point Cloud shading, feature-edge highlighting, ground grid, and XYZ cross-section clipping planes to inspect walls, holes, and internal geometry.</li>
+      <li><strong>Inspection tools:</strong> Solid, Matcap, Wireframe, and Point Cloud shading, feature-edge highlighting, ground grid, XYZ cross-section clipping planes, interactive distance measurement, and print volume/area estimates for watertight meshes.</li>
       <li><strong>Export:</strong> One-click high-resolution PNG screenshot capture of any angle or section cut.</li>
     </ul>
     <p>
@@ -373,6 +389,8 @@ const grid = new THREE.GridHelper(100, 20, 0x3a3f4a, 0x262a32);
 scene.add(grid);
 
 let lastHealth = null; // most recent analyzeMesh() result (for tests)
+let lastMetrics = null; // print metrics in the STL's original model units
+let modelScale = 1;     // display units per model unit (for measurements)
 
 // Section planes: each keeps the half-space "coordinate <= slider value".
 // A constant far outside the model disables clipping for that axis.
@@ -476,8 +494,10 @@ function loadSTL(buffer, name) {
   }
   // Analyse the mesh as it arrived, before any display transforms.
   const health = analyzeMesh(geo);
+  const metrics = calculateMetrics(geo, health);
   loadGeometry(geo, name);
   renderHealth(health);
+  renderMetrics(metrics);
 }
 
 // ---------- Mesh health analysis ----------
@@ -561,6 +581,103 @@ function analyzeMesh(geo) {
   return result;
 }
 
+// ---------- Print metrics ----------
+// Signed tetrahedron sums give enclosed volume; triangle cross products give
+// surface area. Both run on the original, unscaled STL coordinates.
+function calculateMetrics(geo, health) {
+  const pos = geo.attributes.position;
+  const count = pos.count;
+  let volume = 0;
+  let area = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), cross = new THREE.Vector3();
+
+  // Winding must agree around every shared edge, not merely with stored normals
+  // (some STLs omit or write inaccurate normals).
+  const consistentWinding = windingIsConsistent(pos);
+  const reliable = health.watertight && health.duplicateTriangles === 0 &&
+                   consistentWinding;
+
+  for (let i = 0; i < count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    volume += a.dot(new THREE.Vector3().crossVectors(b, c)) / 6;
+    cross.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+    area += cross.length() / 2;
+  }
+
+  return {
+    reliable,
+    volume: Math.abs(volume),
+    surfaceArea: area,
+    reason: reliable ? '' : 'Print metrics require a watertight, consistently wound mesh without duplicate triangles.',
+  };
+}
+
+function windingIsConsistent(pos) {
+  if (!pos || pos.count < 3) return false;
+  const directed = new Map();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), n = new THREE.Vector3();
+  geoBoundingBox(pos).getSize(ab);
+  const maxDim = Math.max(ab.x, ab.y, ab.z, 1e-9);
+  const q = 1e5 / maxDim;
+  const keyAt = (index) => {
+    const x = Math.round(pos.getX(index) * q);
+    const y = Math.round(pos.getY(index) * q);
+    const z = Math.round(pos.getZ(index) * q);
+    return `${x},${y},${z}`;
+  };
+
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    n.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+    if (n.length() < 1e-9 * maxDim * maxDim) continue;
+    const keys = [keyAt(i), keyAt(i + 1), keyAt(i + 2)];
+    for (let j = 0; j < 3; j++) {
+      const from = keys[j], to = keys[(j + 1) % 3];
+      if (from === to) continue;
+      const edge = from < to ? `${from}|${to}` : `${to}|${from}`;
+      const direction = from < to ? 1 : -1;
+      directed.set(edge, (directed.get(edge) || 0) + direction);
+    }
+  }
+  // Every used edge must have one forward and one reverse traversal.
+  for (const sum of directed.values()) if (sum !== 0) return false;
+  return directed.size > 0;
+}
+
+function geoBoundingBox(pos) {
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    box.expandByPoint(v);
+  }
+  return box;
+}
+
+function renderMetrics(m) {
+  lastMetrics = m;
+  const box = document.getElementById('metricsBox');
+  if (!box) return;
+  box.hidden = false;
+  document.getElementById('metrics').innerHTML = m.reliable
+    ? `Volume: <b>${formatMetric(m.volume)} model units³</b><br>` +
+      `Surface area: <b>${formatMetric(m.surfaceArea)} model units²</b>`
+    : 'Volume and surface area are unavailable until the mesh is repaired.';
+  document.getElementById('metricsNote').textContent = m.reason;
+}
+
+function formatMetric(value) {
+  if (!Number.isFinite(value)) return '—';
+  if (value !== 0 && Math.abs(value) < 0.001) return value.toExponential(4);
+  return value.toLocaleString(undefined, { maximumFractionDigits: 4 });
+}
+
 function renderHealth(h) {
   lastHealth = h; // exposed via window.__viewer for tests
   const box = document.getElementById('healthBox');
@@ -593,6 +710,7 @@ function loadGeometry(geo, name) {
   const triCount = geo.attributes.position.count / 3;
 
   disposeMesh();
+  clearMeasurement();
 
   // Center geometry and normalize to a convenient size
   geo.computeBoundingBox();
@@ -602,6 +720,7 @@ function loadGeometry(geo, name) {
   geo.computeBoundingSphere();
   const scale = 50 / Math.max(geo.boundingSphere.radius, 1e-6);
   geo.scale(scale, scale, scale);
+  modelScale = scale;
   geo.computeBoundingSphere();
   baseSize = geo.boundingSphere.radius;
 
@@ -806,6 +925,116 @@ clipX.addEventListener('input', () => { updateClipping(); savePrefs(); });
 clipY.addEventListener('input', () => { updateClipping(); savePrefs(); });
 clipZ.addEventListener('input', () => { updateClipping(); savePrefs(); });
 
+// ---------- Interactive distance measurement ----------
+// Measurement uses the same normalized geometry as the display mesh. The
+// returned distance is converted back to the STL's original model units.
+const measureToggle = document.getElementById('measureToggle');
+const clearMeasureBtn = document.getElementById('clearMeasureBtn');
+const measureResult = document.getElementById('measureResult');
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let measurement = []; // picked points in display coordinates
+let measureLine = null;
+let measurePoints = null;
+let pointerDown = null;
+
+function updateMeasureResult() {
+  if (!measureResult) return;
+  if (!measureToggle.checked) {
+    measureResult.textContent = 'Enable measurement to pick two points.';
+  } else if (measurement.length === 0) {
+    measureResult.textContent = 'Click two points on the model.';
+  } else if (measurement.length === 1) {
+    measureResult.textContent = 'First point set. Click a second point.';
+  } else {
+    const distance = measurement[0].distanceTo(measurement[1]) / modelScale;
+    measureResult.innerHTML = `Distance: <b>${formatMetric(distance)} model units</b>` +
+      '<small>STL units; no unit metadata is stored in STL files.</small>';
+  }
+}
+
+function clearMeasurement() {
+  measurement = [];
+  if (measureLine) {
+    scene.remove(measureLine);
+    measureLine.geometry.dispose();
+    measureLine.material.dispose();
+    measureLine = null;
+  }
+  if (measurePoints) {
+    scene.remove(measurePoints);
+    measurePoints.geometry.dispose();
+    measurePoints.material.dispose();
+    measurePoints = null;
+  }
+  updateMeasureResult();
+}
+
+function updateMeasurementOverlay() {
+  if (measureLine) {
+    scene.remove(measureLine);
+    measureLine.geometry.dispose();
+    measureLine.material.dispose();
+    measureLine = null;
+  }
+  if (measurePoints) {
+    scene.remove(measurePoints);
+    measurePoints.geometry.dispose();
+    measurePoints.material.dispose();
+    measurePoints = null;
+  }
+  if (measurement.length === 0) return;
+
+  const positions = new Float32Array(measurement.flatMap((p) => p.toArray()));
+  if (measurement.length === 2) {
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    measureLine = new THREE.LineSegments(lineGeo,
+      new THREE.LineBasicMaterial({ color: 0x4f8cff, depthTest: false }));
+    measureLine.renderOrder = 10;
+    scene.add(measureLine);
+  }
+
+  const pointGeo = new THREE.BufferGeometry();
+  pointGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  measurePoints = new THREE.Points(pointGeo,
+    new THREE.PointsMaterial({ color: 0xffc857, size: 7, sizeAttenuation: false, depthTest: false }));
+  measurePoints.renderOrder = 11;
+  scene.add(measurePoints);
+}
+
+function pickMeasurementPoint(event) {
+  if (!mesh || !measureToggle.checked) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObject(mesh, false);
+  if (!hits.length) return;
+  if (measurement.length === 2) measurement = [];
+  measurement.push(hits[0].point.clone());
+  updateMeasurementOverlay();
+  updateMeasureResult();
+}
+
+renderer.domElement.addEventListener('pointerdown', (event) => {
+  if (event.button === 0) pointerDown = { x: event.clientX, y: event.clientY };
+});
+renderer.domElement.addEventListener('pointerup', (event) => {
+  if (event.button !== 0 || !pointerDown) return;
+  const moved = Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y);
+  pointerDown = null;
+  // OrbitControls handles drags; a stationary click is a measurement pick.
+  if (moved <= 5) pickMeasurementPoint(event);
+});
+
+measureToggle.addEventListener('change', () => {
+  clearMeasurement();
+  renderer.domElement.style.cursor = measureToggle.checked ? 'crosshair' : '';
+});
+clearMeasureBtn.addEventListener('click', clearMeasurement);
+updateMeasureResult();
+
 // ---------- Preferences (localStorage) ----------
 // Remember display choices between visits. Only UI state is stored; models
 // are never persisted. Fails silently when storage is unavailable.
@@ -916,8 +1145,11 @@ loadPrefs();
   const positions = new Float32Array(makeDemoGeometry());
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const health = analyzeMesh(geo);
+  const metrics = calculateMetrics(geo, health);
   loadGeometry(geo, 'demo: cube');
-  renderHealth(analyzeMesh(geo));
+  renderHealth(health);
+  renderMetrics(metrics);
 })();
 
 // Test/automation hook: exposes viewer state for the functional test suite.
@@ -931,6 +1163,22 @@ window.__viewer = {
   get grid() { return grid; },
   get clipPlanes() { return clipPlanes; },
   get lastHealth() { return lastHealth; },
+  get lastMetrics() { return lastMetrics; },
+  get measurement() { return measurement; },
+  get measureToggle() { return measureToggle; },
+  get modelScale() { return modelScale; },
+  // Test helper: pick the visible surface at normalized device coordinates.
+  pickMeasurement(ndcX, ndcY) {
+    pointer.set(ndcX, ndcY);
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObject(mesh, false);
+    if (!hits.length) return false;
+    if (measurement.length === 2) measurement = [];
+    measurement.push(hits[0].point.clone());
+    updateMeasurementOverlay();
+    updateMeasureResult();
+    return true;
+  },
 };
 
 const clock = new THREE.Clock();

@@ -15,6 +15,7 @@
 #include "../src/mesh_health.h"
 #include "expected_verdicts.h"
 
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -61,7 +62,7 @@ int main(int argc, char** argv) {
             return resolve_fixture(cands);
         };
         for (const char* name : {"test_cube.stl", "broken_cube.stl",
-                                 "flipped_probe.stl"}) {
+                                 "flipped_probe.stl", "inconsistent_cube.stl"}) {
             const std::string p = resolve(name);
             if (p.empty()) {
                 std::cerr << "Could not locate " << name << ".\n";
@@ -76,11 +77,13 @@ int main(int argc, char** argv) {
 
     for (const std::string& path : fixtures) {
         std::string error;
-        sentinel::MeshHealth h = sentinel::inspect_stl(path, error);
-        if (!error.empty()) {
+        std::vector<sentinel::Triangle> triangles;
+        if (!sentinel::load_stl(path, triangles, error)) {
             check(path.c_str(), false, error);
             continue;
         }
+        const sentinel::MeshHealth h = sentinel::analyze_mesh(triangles);
+        const sentinel::MeshMetrics m = sentinel::calculate_metrics(triangles, h);
         const std::string base = path.substr(path.find_last_of("/\\") + 1);
         const sentinel_test::Expected* exp = sentinel_test::expected_for(base);
         if (!exp) {
@@ -90,6 +93,14 @@ int main(int argc, char** argv) {
         }
         const std::string label = base + ": matches the shared reference verdicts";
         check(label.c_str(), h == *exp, sentinel::to_json(h));
+        auto close_enough = [&](double actual, double expected) {
+            return std::fabs(actual - expected) <= 1e-6 * (std::fabs(expected) + 1.0);
+        };
+        const bool metrics_ok = m.reliable == exp->metrics_reliable
+                             && close_enough(m.volume, exp->volume)
+                             && close_enough(m.surface_area, exp->surface_area);
+        const std::string metrics_label = base + ": print metrics match the shared reference";
+        check(metrics_label.c_str(), metrics_ok, sentinel::to_json(m));
     }
 
     std::cout << "\n" << g_pass << " passed, " << g_fail << " failed\n";

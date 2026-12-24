@@ -11,6 +11,24 @@ import struct
 import sys
 
 
+def cross(u, w):
+    return (u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0])
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def norm(a):
+    return sum(t * t for t in a) ** 0.5
+
+
 def parse_binary_stl(path):
     """Return (triangles, normals) where each is a list of 3-tuples."""
     with open(path, "rb") as fh:
@@ -86,20 +104,6 @@ def analyze(tris, normals):
     def key(v):
         return (round(v[0] * q), round(v[1] * q), round(v[2] * q))
 
-    def cross(u, w):
-        return (u[1] * w[2] - u[2] * w[1],
-                u[2] * w[0] - u[0] * w[2],
-                u[0] * w[1] - u[1] * w[0])
-
-    def sub(a, b):
-        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-    def dot(a, b):
-        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-    def norm(a):
-        return sum(t * t for t in a) ** 0.5
-
     edges = {}
     seen = set()
     for t, fn in zip(tris, normals):
@@ -138,6 +142,57 @@ def health_of(path):
     return analyze(tris, normals)
 
 
+def winding_is_consistent(tris):
+    """Match the viewer's directed-edge winding check."""
+    if not tris:
+        return False
+    allv = [v for t in tris for v in t]
+    mins = [min(v[i] for v in allv) for i in range(3)]
+    maxs = [max(v[i] for v in allv) for i in range(3)]
+    max_dim = max(max(maxs[i] - mins[i] for i in range(3)), 1e-9)
+    q = 1e5 / max_dim
+
+    def key(v):
+        return (round(v[0] * q), round(v[1] * q), round(v[2] * q))
+
+    directed = {}
+    for t in tris:
+        a, b, c = t
+        n = cross(sub(b, a), sub(c, a))
+        if norm(n) < 1e-9 * max_dim * max_dim:
+            continue
+        keys = [key(v) for v in t]
+        for j in range(3):
+            source, target = keys[j], keys[(j + 1) % 3]
+            if source == target:
+                continue
+            edge = (source, target) if source < target else (target, source)
+            direction = 1 if source < target else -1
+            directed[edge] = directed.get(edge, 0) + direction
+    return bool(directed) and all(total == 0 for total in directed.values())
+
+
+def calculate_metrics(tris, health):
+    """Return volume/area and whether they are reliable for printing."""
+    reliable = (health["watertight"] and health["duplicateTriangles"] == 0
+                and winding_is_consistent(tris))
+    volume = 0.0
+    area = 0.0
+    for a, b, c in tris:
+        volume += dot(a, cross(b, c)) / 6.0
+        area += norm(cross(sub(b, a), sub(c, a))) / 2.0
+    return {
+        "reliable": reliable,
+        "volume": abs(volume),
+        "surfaceArea": area,
+    }
+
+
+def metrics_of(path):
+    tris, normals = parse_stl(path)
+    return calculate_metrics(tris, analyze(tris, normals))
+
+
 def _json(v):
     if isinstance(v, bool):
         return "true" if v else "false"
@@ -152,6 +207,11 @@ if __name__ == "__main__":
         for path in sys.argv[2:]:
             h = health_of(path)
             print("{" + ",".join(f"\"{k}\":{_json(v)}" for k, v in h.items()) + "}")
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] == "--metrics-json":
+        for path in sys.argv[2:]:
+            m = metrics_of(path)
+            print("{" + ",".join(f"\"{k}\":{_json(v)}" for k, v in m.items()) + "}")
         sys.exit(0)
     for path in sys.argv[1:]:
         print(path)

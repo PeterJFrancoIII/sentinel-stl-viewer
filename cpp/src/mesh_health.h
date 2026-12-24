@@ -38,6 +38,15 @@ struct MeshHealth {
     bool no_normals = true;            // file shipped no facet normals
 };
 
+// Volume and surface area in the STL's original model units. The values are
+// calculated even for defective meshes, but `reliable` is false until the
+// mesh is watertight, has no duplicate triangles, and has consistent winding.
+struct MeshMetrics {
+    bool reliable = false;
+    double volume = 0.0;
+    double surface_area = 0.0;
+};
+
 // Parse an STL file (binary or ASCII, auto-detected). Returns false and
 // leaves `error` set on I/O or format problems.
 bool load_stl(const std::string& path, std::vector<Triangle>& out,
@@ -47,11 +56,17 @@ bool load_stl(const std::string& path, std::vector<Triangle>& out,
 // beyond the hash map; O(n) in triangle count.
 MeshHealth analyze_mesh(const std::vector<Triangle>& triangles);
 
+// Calculate print metrics using the same reliability rules as the dev UI.
+MeshMetrics calculate_metrics(const std::vector<Triangle>& triangles,
+                              const MeshHealth& health);
+
 // Convenience: load + analyse in one call.
 MeshHealth inspect_stl(const std::string& path, std::string& error);
+MeshMetrics inspect_metrics(const std::string& path, std::string& error);
 
-// Serialise a health report the way the dev UI renders it, for parity
-// comparison against the Python reference (dev/reference_health.py).
+// Serialise health and metrics reports for parity comparison against the
+// Python reference (dev/reference_health.py).
 std::string to_json(const MeshHealth& h);
+std::string to_json(const MeshMetrics& m);
 
 } // namespace sentinel

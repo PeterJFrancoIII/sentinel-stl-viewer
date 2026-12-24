@@ -7,8 +7,9 @@ A browser-based 3D viewer for **STL files** (the standard mesh format used by
 real time, and export a screenshot — with no software to install and no account
 required.
 
-It exists to answer a simple question quickly: *"What does this STL look
-like?"* — without opening a full CAD package.
+It exists to answer a few practical questions quickly: *"What does this STL
+look like?", "Is the mesh suitable for printing?", and "How far apart are two
+points on its surface?"* — without opening a full CAD package.
 
 ## What it does
 
@@ -26,6 +27,13 @@ like?"* — without opening a full CAD package.
   faces (winding that disagrees with the stored normal). The verdict is shown
   in the model panel: green when healthy, amber for minor issues, red for
   holes or non-manifold geometry, with a per-defect breakdown.
+- **Print metrics** — enclosed volume and surface area in the STL's original
+  model units. Values are shown only when the mesh is watertight, has no
+  duplicate triangles, and has consistent triangle winding; defective meshes
+  are marked unreliable instead of presenting a misleading print estimate.
+- **Distance measurement** — enable measurement, then click two points on the
+  model. The viewer draws a line between them and reports the distance in model
+  units. Orbiting still works with left-drag; a stationary click places a point.
 - **Sectioning** — clipping planes on X, Y and Z to cut into the model and
   inspect walls, holes and internal geometry.
 - **Standard views** — front/back/left/right/top/bottom/iso presets, plus
@@ -53,6 +61,8 @@ visitor's browser:
 | Reading the STL file | Browser `FileReader` |
 | Parsing binary/ASCII STL | Browser (JavaScript, `STLLoader.js`) |
 | Mesh health analysis | Browser (JavaScript, `analyzeMesh()`) |
+| Print metrics and winding validation | Browser (JavaScript, `calculateMetrics()`) |
+| Distance measurement | Browser (three.js `Raycaster`) |
 | Geometry processing (centring, scaling, normals) | Browser (three.js, on the GPU/CPU) |
 | Rendering and camera math | Browser (WebGL) |
 | Section clipping | Browser (WebGL clipping planes) |
@@ -111,12 +121,13 @@ The `dev/` folder holds everything that is *not* part of the deployed site:
 | File | Purpose |
 | --- | --- |
 | `check_viewer.py` | Static checks: DOM IDs resolve, brackets balance, imports resolve, demo geometry is well-formed. |
-| `test_viewer.py` | Full functional suite (66 checks) driving headless Edge over the DevTools protocol. |
-| `reference_health.py` | Python mirror of the in-page mesh analyzer; source of the expected verdicts and a `--json` mode for the C++ parity harness. |
+| `test_viewer.py` | Full functional suite (76 checks) driving headless Edge over the DevTools protocol. |
+| `reference_health.py` | Python mirror of the in-page mesh analyzer and metrics; source of expected verdicts, with `--json` and `--metrics-json` modes for the C++ parity harness. |
 | `make_test_stl.py` | Generates a sample watertight cube with self-checks. |
 | `make_broken_stl.py` | Generates `broken_cube.stl`: a cube with a hole, a duplicate and a degenerate triangle. |
 | `test_cube.stl` | A 20 mm cube for smoke-testing. |
 | `broken_cube.stl` | A 13-triangle defective cube for health-report testing. |
+| `inconsistent_cube.stl` | A watertight cube with one reversed face, used to verify that print metrics reject inconsistent winding. |
 
 Run from `dev/`:
 
@@ -126,8 +137,9 @@ python test_viewer.py    # functional suite (needs Edge + the websockets package
 ```
 
 The viewer exposes a small inert `window.__viewer` hook (camera, controls,
-mesh, materials, clip planes, and the latest `lastHealth` verdict) that the
-test suite reads to assert on exact state rather than guessing from pixels.
+mesh, materials, clip planes, the latest `lastHealth`/`lastMetrics` results,
+and measurement state) that the test suite reads to assert on exact state
+rather than guessing from pixels.
 
 ## Two-version model
 
@@ -150,8 +162,11 @@ then ported to C++ with a matching parity test.
   trade-off is that genuinely thin sheets can look slightly flat.
 - **Single object** — multi-solid ASCII STLs are merged into one mesh rather
   than becoming separately selectable objects.
-- **No measurement** — there is no dimensioning, annotation, or re-export tool;
-  the health report reports defects, it does not repair them.
+- **No automatic repair or unit metadata** — the health report and print
+  metrics identify defects but do not repair them. STL files do not store units,
+  so measurements and metrics are labelled as model units rather than mm or m.
+  Measurement picks surface points; it does not create annotations or re-export
+  a dimensioned model.
 
 ## Licence / attribution
 

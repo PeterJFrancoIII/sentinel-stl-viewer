@@ -16,6 +16,9 @@ C++ for compilation to WebAssembly and deployment to the website.
 - **Duplicate triangles** — identical quantised corners in any winding
 - **Degenerate triangles** — zero area (repeated or collinear vertices)
 - **Flipped triangles** — winding disagrees with the stored facet normal
+- **Print metrics** — enclosed volume and surface area in original model units,
+  plus a reliability verdict requiring watertightness, no duplicate triangles,
+  and consistent directed-edge winding
 
 It parses both binary and ASCII STL (auto-detected) with no external
 dependencies — standard C++17 only.
@@ -23,8 +26,10 @@ dependencies — standard C++17 only.
 ## Building and testing (native)
 
 The parity harness (`test/test_mesh_health.cpp`) asserts that the C++ verdicts
-match the shared expected values in `test/expected_verdicts.h`, which mirror
-the output of `dev/reference_health.py`.
+and metrics match the shared expected values in `test/expected_verdicts.h`,
+which mirror `dev/reference_health.py`. The healthy, defective, open flipped,
+and watertight-but-inconsistently-wound fixtures all exercise the same rules as
+the browser suite.
 
 With CMake:
 
@@ -50,11 +55,13 @@ is a bug in whichever drifted (GOVERNANCE.md Rule 3).
 | `test_cube.stl` | `dev/` | healthy closed cube (ASCII) |
 | `broken_cube.stl` | `dev/` | hole + duplicate + degenerate (binary) |
 | `flipped_probe.stl` | `cpp/test/` | winding vs normal disagreement |
+| `inconsistent_cube.stl` | `dev/` | watertight mesh with inconsistent directed-edge winding |
 
 Expected verdicts are regenerated with:
 
 ```sh
-python dev/reference_health.py dev/test_cube.stl dev/broken_cube.stl cpp/test/flipped_probe.stl
+python dev/reference_health.py --json dev/test_cube.stl dev/broken_cube.stl cpp/test/flipped_probe.stl dev/inconsistent_cube.stl
+python dev/reference_health.py --metrics-json dev/test_cube.stl dev/broken_cube.stl cpp/test/flipped_probe.stl dev/inconsistent_cube.stl
 ```
 
 ## WebAssembly build (deployment)

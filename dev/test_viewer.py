@@ -3,9 +3,10 @@
 Drives a headless Edge (via the DevTools protocol) against the live page and
 asserts on real behaviour: rendering, camera framing, all four shading modes,
 colour changes, edge overlay, grid/auto-rotate toggles, view presets, fit/reset,
-clipping planes, demo geometry correctness, loading an STL via the file picker
-(including the ?file= path), mesh-health reports, arrow-key nudges, the copy
-dimensions button, and localStorage preference persistence.
+clipping planes, interactive measurement, print metrics, demo geometry
+correctness, loading an STL via the file picker (including the ?file= path),
+mesh-health reports, arrow-key nudges, the copy dimensions button, and
+localStorage preference persistence.
 
 Usage:
   1. Ensure the server is running:  python -m http.server 8000
@@ -778,6 +779,115 @@ async def run_tests(cdp, page_errors):
         "document.getElementById('healthSummary').className")
     check("test cube health summary styled 'ok'", "ok" in ok_cls, ok_cls)
 
+    expected_cube = reference_health.metrics_of(os.path.join(HERE, "test_cube.stl"))
+    metrics_cube = await cdp.eval_js("() => __viewer.lastMetrics")
+    metrics_match = (isinstance(metrics_cube, dict)
+                     and metrics_cube.get("reliable") is True
+                     and math.isclose(metrics_cube.get("volume", 0), 8000, abs_tol=1e-6)
+                     and math.isclose(metrics_cube.get("surfaceArea", 0), 2400, abs_tol=1e-6))
+    check("cube print metrics match the reference",
+          metrics_match and all(math.isclose(metrics_cube[k], expected_cube[k], abs_tol=1e-6)
+                                for k in ("volume", "surfaceArea")),
+          f"js={metrics_cube} ref={expected_cube}")
+    cube_metrics_text = await cdp.evaluate("document.getElementById('metrics').textContent")
+    check("cube metrics are visible in model units",
+          "8,000" in cube_metrics_text and "2,400" in cube_metrics_text
+          and "units" in cube_metrics_text, cube_metrics_text[:100])
+
+    expected_broken_metrics = reference_health.metrics_of(os.path.join(HERE, "broken_cube.stl"))
+    # Reload the broken fixture and verify that raw sums never become a misleading
+    # print result when the mesh is defective.
+    await cdp.send("DOM.setFileInputFiles",
+                   nodeId=node["nodeId"], files=[broken])
+    await cdp.evaluate("""
+        (() => { const i = document.getElementById('fileInput');
+                 if (i.files && i.files.length)
+                   i.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(1.5)
+    broken_metrics = await cdp.eval_js("() => __viewer.lastMetrics")
+    check("broken cube print metrics are marked unreliable",
+          isinstance(broken_metrics, dict) and broken_metrics.get("reliable") is False
+          and math.isclose(broken_metrics.get("volume", 0), expected_broken_metrics["volume"], abs_tol=1e-6)
+          and "unavailable" in (await cdp.evaluate("document.getElementById('metrics').textContent")).lower(),
+          str(broken_metrics))
+
+    inconsistent_path = os.path.join(HERE, "inconsistent_cube.stl")
+    # Keep the fixture available to the static HTTP server only for this test.
+    inconsistent_copy = os.path.join(SITE_ROOT, "inconsistent_cube.stl")
+    shutil.copyfile(inconsistent_path, inconsistent_copy)
+    await cdp.send("Page.navigate", url=BASE + "/index.html?file=inconsistent_cube.stl")
+    await asyncio.sleep(2.0)
+    inconsistent_health = await cdp.eval_js("() => __viewer.lastHealth")
+    inconsistent_metrics = await cdp.eval_js("() => __viewer.lastMetrics")
+    check("inconsistently wound closed mesh marks print metrics unreliable",
+          isinstance(inconsistent_health, dict) and inconsistent_health.get("watertight") is True
+          and isinstance(inconsistent_metrics, dict) and inconsistent_metrics.get("reliable") is False,
+          f"health={inconsistent_health} metrics={inconsistent_metrics}")
+    os.remove(inconsistent_copy)
+
+    # Reload the healthy cube for deterministic picking tests. resetView() makes
+    # the camera framing synchronous, unlike the animated fit used on file load.
+    await cdp.send("Page.navigate", url=BASE + "/index.html?file=test_cube.stl")
+    await asyncio.sleep(2.0)
+    await cdp.evaluate("document.getElementById('resetBtn').click()")
+    await asyncio.sleep(0.5)
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('measureToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change')); })()
+    """)
+    first_pick = await cdp.eval_js("() => __viewer.pickMeasurement(0, 0)")
+    second_pick = await cdp.eval_js("() => __viewer.pickMeasurement(0.15, 0.1)")
+    measured = await cdp.eval_js("() => ({"
+        " points: __viewer.measurement.map(p => p.toArray()),"
+        " result: document.getElementById('measureResult').textContent,"
+        " lineCount: __viewer.scene.children.filter(o => o.isLineSegments && o.renderOrder === 10).length,"
+        " pointCount: __viewer.scene.children.filter(o => o.isPoints && o.renderOrder === 11).length })"
+    )
+    check("measurement picks two points on the model",
+          first_pick and second_pick and measured and len(measured["points"]) == 2,
+          str(measured))
+    if measured and len(measured["points"]) == 2:
+        distance = math.dist(*measured["points"]) / (await cdp.eval_js("() => __viewer.modelScale"))
+        check("measurement displays distance in original model units",
+              "Distance:" in measured["result"] and "model units" in measured["result"]
+              and distance > 0, f"distance={distance}")
+    else:
+        check("measurement displays distance in original model units", False, "missing picks")
+    check("measurement creates line and point overlays",
+          measured is not None and measured["lineCount"] == 1 and measured["pointCount"] == 1,
+          str(measured))
+    await cdp.evaluate("document.getElementById('clearMeasureBtn').click()")
+    cleared = await cdp.eval_js("() => ({ points: __viewer.measurement.length,"
+        " lines: __viewer.scene.children.filter(o => o.isLineSegments && o.renderOrder === 10).length,"
+        " result: document.getElementById('measureResult').textContent })")
+    check("clear measurement removes points and overlay",
+          cleared["points"] == 0 and cleared["lines"] == 0
+          and "Click two points" in cleared["result"], str(cleared))
+
+    # A real pointer drag must orbit without accidentally adding a measurement.
+    before_drag = await cam_state()
+    await drag(120, 60)
+    await asyncio.sleep(0.8)
+    after_drag = await cam_state()
+    drag_points = await cdp.eval_js("() => __viewer.measurement.length")
+    check("measurement mode still orbits on drag",
+          math.dist(before_drag["pos"], after_drag["pos"]) > 0.5 and drag_points == 0,
+          f"points={drag_points}")
+    rect = await cdp.eval_js(
+        "() => { const r = document.querySelector('#viewport canvas').getBoundingClientRect();"
+        " return [r.x + r.width/2, r.y + r.height/2]; }"
+    )
+    await cdp.send("Input.dispatchMouseEvent", type="mousePressed",
+                   x=rect[0], y=rect[1], button="left", buttons=1, clickCount=1)
+    await cdp.send("Input.dispatchMouseEvent", type="mouseReleased",
+                   x=rect[0], y=rect[1], button="left", buttons=0, clickCount=1)
+    await asyncio.sleep(0.4)
+    real_click_points = await cdp.eval_js("() => __viewer.measurement.length")
+    check("stationary pointer click picks a measurement point", real_click_points == 1,
+          f"points={real_click_points}")
+    await cdp.evaluate("document.getElementById('clearMeasureBtn').click()")
+
     # ------------------------------------------------------------------
     # 14. Arrow-key rotation nudges
     # ------------------------------------------------------------------
@@ -877,7 +987,7 @@ async def run_tests(cdp, page_errors):
     # ------------------------------------------------------------------
     # 18. Tidy up test fixtures copied into the site root
     # ------------------------------------------------------------------
-    for fixture in (".tetra.stl", "test_cube.stl", "broken_cube.stl"):
+    for fixture in (".tetra.stl", "test_cube.stl", "broken_cube.stl", "inconsistent_cube.stl"):
         path = os.path.join(SITE_ROOT, fixture)
         if os.path.isfile(path):
             os.remove(path)

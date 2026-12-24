@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <unordered_map>
@@ -183,6 +184,49 @@ bool parse_binary(const std::string& data, std::vector<Triangle>& out) {
     return true;
 }
 
+struct MeshBounds {
+    float min[3] = {std::numeric_limits<float>::max(),
+                    std::numeric_limits<float>::max(),
+                    std::numeric_limits<float>::max()};
+    float max[3] = {-std::numeric_limits<float>::max(),
+                    -std::numeric_limits<float>::max(),
+                    -std::numeric_limits<float>::max()};
+};
+
+void include_triangle(MeshBounds& bounds, const Triangle& t) {
+    const float pts[9] = {t.ax, t.ay, t.az, t.bx, t.by, t.bz,
+                          t.cx, t.cy, t.cz};
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            const float v = pts[i * 3 + j];
+            bounds.min[j] = std::min(bounds.min[j], v);
+            bounds.max[j] = std::max(bounds.max[j], v);
+        }
+    }
+}
+
+double max_dimension(const MeshBounds& bounds) {
+    return std::max(
+        {static_cast<double>(bounds.max[0] - bounds.min[0]),
+         static_cast<double>(bounds.max[1] - bounds.min[1]),
+         static_cast<double>(bounds.max[2] - bounds.min[2]), 1e-9});
+}
+
+VertexKey vertex_key(const float* v, double q) {
+    VertexKey k;
+    k.x = static_cast<int64_t>(std::lround(v[0] * q));
+    k.y = static_cast<int64_t>(std::lround(v[1] * q));
+    k.z = static_cast<int64_t>(std::lround(v[2] * q));
+    return k;
+}
+
+int compare_keys(const VertexKey& u, const VertexKey& v) {
+    if (u.x != v.x) return u.x < v.x ? -1 : 1;
+    if (u.y != v.y) return u.y < v.y ? -1 : 1;
+    if (u.z != v.z) return u.z < v.z ? -1 : 1;
+    return 0;
+}
+
 } // namespace
 
 bool load_stl(const std::string& path, std::vector<Triangle>& out,
@@ -223,36 +267,12 @@ MeshHealth analyze_mesh(const std::vector<Triangle>& triangles) {
     }
 
     // Extent of the whole model, so the quantisation grid is relative to it.
-    float minv[3] = {std::numeric_limits<float>::max(),
-                     std::numeric_limits<float>::max(),
-                     std::numeric_limits<float>::max()};
-    float maxv[3] = {-std::numeric_limits<float>::max(),
-                     -std::numeric_limits<float>::max(),
-                     -std::numeric_limits<float>::max()};
-    for (const Triangle& t : triangles) {
-        const float pts[9] = {t.ax, t.ay, t.az, t.bx, t.by, t.bz,
-                              t.cx, t.cy, t.cz};
-        for (int i = 0; i < 3; ++i) {
-            for (int j = 0; j < 3; ++j) {
-                const float v = pts[i * 3 + j];
-                minv[j] = std::min(minv[j], v);
-                maxv[j] = std::max(maxv[j], v);
-            }
-        }
-    }
-    const double max_dim = std::max(
-        {static_cast<double>(maxv[0] - minv[0]),
-         static_cast<double>(maxv[1] - minv[1]),
-         static_cast<double>(maxv[2] - minv[2]), 1e-9});
+    MeshBounds bounds;
+    for (const Triangle& t : triangles) include_triangle(bounds, t);
+    const double max_dim = max_dimension(bounds);
     const double q = 1e5 / max_dim; // ~1e-5 of the model extent per cell
 
-    auto key_of = [&](const float* v) {
-        VertexKey k;
-        k.x = static_cast<int64_t>(std::lround(v[0] * q));
-        k.y = static_cast<int64_t>(std::lround(v[1] * q));
-        k.z = static_cast<int64_t>(std::lround(v[2] * q));
-        return k;
-    };
+    auto key_of = [&](const float* v) { return vertex_key(v, q); };
 
     std::unordered_map<EdgeKey, uint32_t, EdgeKeyHash> edges;
     std::unordered_set<TriKey, TriKeyHash> seen;
@@ -274,9 +294,7 @@ MeshHealth analyze_mesh(const std::vector<Triangle>& triangles) {
         TriKey tk{raw[0], raw[1], raw[2]};
         std::sort(std::begin(tk.v), std::end(tk.v),
                   [](const VertexKey& u, const VertexKey& v) {
-                      if (u.x != v.x) return u.x < v.x;
-                      if (u.y != v.y) return u.y < v.y;
-                      return u.z < v.z;
+                      return compare_keys(u, v) < 0;
                   });
         if (!seen.insert(tk).second) ++h.duplicate_triangles;
 
@@ -293,7 +311,7 @@ MeshHealth analyze_mesh(const std::vector<Triangle>& triangles) {
             const VertexKey& v = raw[(i + 1) % 3];
             if (u == v) continue; // degenerate edge, skipped (as in the JS)
             EdgeKey e;
-            e.a = (std::memcmp(&u, &v, sizeof(VertexKey)) <= 0) ? u : v;
+            e.a = compare_keys(u, v) <= 0 ? u : v;
             e.b = (e.a == u) ? v : u;
             ++edges[e];
         }
@@ -308,10 +326,74 @@ MeshHealth analyze_mesh(const std::vector<Triangle>& triangles) {
     return h;
 }
 
+MeshMetrics calculate_metrics(const std::vector<Triangle>& triangles,
+                              const MeshHealth& health) {
+    MeshMetrics result;
+    if (triangles.empty()) return result;
+
+    MeshBounds bounds;
+    for (const Triangle& t : triangles) include_triangle(bounds, t);
+    const double max_dim = max_dimension(bounds);
+    const double q = 1e5 / max_dim;
+
+    // Each shared edge must be traversed once in each direction. Unlike stored
+    // facet normals, this also detects reversed winding in normal-less STLs.
+    struct Direction {
+        VertexKey a, b;
+        bool operator==(const Direction& o) const {
+            return a == o.a && b == o.b;
+        }
+    };
+    struct DirectionHash {
+        std::size_t operator()(const Direction& d) const {
+            return VertexKeyHash{}(d.a) * 31 + VertexKeyHash{}(d.b);
+        }
+    };
+    std::unordered_map<Direction, int, DirectionHash> directed;
+    double signed_volume = 0.0;
+    for (const Triangle& t : triangles) {
+        const std::array<float, 3> a = {t.ax, t.ay, t.az};
+        const std::array<float, 3> b = {t.bx, t.by, t.bz};
+        const std::array<float, 3> c = {t.cx, t.cy, t.cz};
+        const std::array<float, 3> n = cross(sub(b.data(), a.data()), sub(c.data(), a.data()));
+        const double area2 = length(n);
+        result.surface_area += area2 / 2.0;
+        const std::array<float, 3> bc = cross(b, c);
+        signed_volume += static_cast<double>(dot(a, bc)) / 6.0;
+
+        if (area2 < 1e-9 * max_dim * max_dim) continue;
+        const VertexKey keys[3] = {vertex_key(a.data(), q), vertex_key(b.data(), q),
+                                   vertex_key(c.data(), q)};
+        for (int j = 0; j < 3; ++j) {
+            const VertexKey& from = keys[j];
+            const VertexKey& to = keys[(j + 1) % 3];
+            if (from == to) continue;
+            Direction d{from, to};
+            if (compare_keys(from, to) > 0) std::swap(d.a, d.b);
+            int& total = directed[d];
+            total += compare_keys(from, to) < 0 ? 1 : -1;
+        }
+    }
+
+    bool consistent = !directed.empty();
+    for (const auto& [edge, total] : directed) {
+        if (total != 0) { consistent = false; break; }
+    }
+    result.reliable = health.watertight && health.duplicate_triangles == 0 && consistent;
+    result.volume = std::abs(signed_volume);
+    return result;
+}
+
 MeshHealth inspect_stl(const std::string& path, std::string& error) {
     std::vector<Triangle> tris;
     if (!load_stl(path, tris, error)) return MeshHealth{};
     return analyze_mesh(tris);
+}
+
+MeshMetrics inspect_metrics(const std::string& path, std::string& error) {
+    std::vector<Triangle> tris;
+    if (!load_stl(path, tris, error)) return MeshMetrics{};
+    return calculate_metrics(tris, analyze_mesh(tris));
 }
 
 std::string to_json(const MeshHealth& h) {
@@ -324,6 +406,15 @@ std::string to_json(const MeshHealth& h) {
        << ",\"degenerateTriangles\":" << h.degenerate_triangles
        << ",\"flippedTriangles\":" << h.flipped_triangles
        << ",\"noNormals\":" << (h.no_normals ? "true" : "false") << "}";
+    return os.str();
+}
+
+std::string to_json(const MeshMetrics& m) {
+    std::ostringstream os;
+    os << std::setprecision(17)
+       << "{\"reliable\":" << (m.reliable ? "true" : "false")
+       << ",\"volume\":" << m.volume
+       << ",\"surfaceArea\":" << m.surface_area << "}";
     return os.str();
 }
 

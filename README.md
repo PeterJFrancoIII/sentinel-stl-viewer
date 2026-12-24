@@ -44,6 +44,16 @@ degenerate (zero-area) triangles, and flipped faces. The result appears under
 the model stats: green when healthy, amber for minor issues, red for holes or
 non-manifold geometry, with a breakdown of each defect found.
 
+**Print metrics:** watertight meshes report enclosed volume and surface area in
+model units. Metrics are marked unavailable when the mesh has holes, duplicate
+triangles, non-manifold edges, degenerates, or inconsistent winding. STL files
+do not store units, so no millimetre or metre assumption is made.
+
+**Distance measurement:** enable **Measure distance**, then click two points on
+the model. A line connects the points and the distance appears in model units.
+Left-drag still orbits; only a stationary click places a measurement point.
+**Clear measurement** removes the points and overlay.
+
 **Remembered settings:** your shading mode, colour, overlays, grid, rotation
 speed and clipping settings are saved in your browser and restored next time.
 Only settings are stored — your models never leave your machine.
@@ -103,11 +113,12 @@ npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --br
 | `cpp/` | Production version: C++ mesh analysis, WASM build, parity tests. |
 | `dev/check_viewer.py` | Static sanity checks on the viewer. Dev only. |
 | `dev/test_viewer.py` | Full functional test suite driving a headless browser. Dev only. |
-| `dev/reference_health.py` | Python mirror of the mesh analyzer; expected verdicts for both suites. Dev only. |
+| `dev/reference_health.py` | Python mirror of mesh analysis and print metrics; expected values for both suites. Dev only. |
 | `dev/make_test_stl.py` | Generates the sample cube, with watertightness/volume checks. Dev only. |
 | `dev/make_broken_stl.py` | Generates the defective cube used by the health-report tests. Dev only. |
 | `dev/test_cube.stl` | Sample 20 mm cube for smoke-testing. Dev only. |
 | `dev/broken_cube.stl` | Defective cube (hole, duplicate, degenerate) for health tests. Dev only. |
+| `dev/inconsistent_cube.stl` | Watertight cube with one reversed face for winding/metrics tests. Dev only. |
 
 ## Checks
 
@@ -124,8 +135,9 @@ modes, the colour picker, edge overlay, grid and auto-rotate, view presets,
 fit/reset, keyboard shortcuts (including arrow-key nudges), clipping planes,
 loading a binary STL through the file picker, loading an ASCII STL via `?file=`,
 the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
-`localStorage` preference persistence, viewport resizing, and absence of console
-errors. It requires the site to be served on port 8000, plus Edge and the
+`localStorage` preference persistence, print metrics and winding validation,
+interactive measurement with real pointer drag/click checks, viewport resizing,
+and absence of console errors. The current suite contains 76 checks. It requires the site to be served on port 8000, plus Edge and the
 `websockets` Python package. It starts its own browser instance, so it will not
 disturb an already-open window; screenshots of each run are written to
 `dev/.shots/`.
@@ -135,7 +147,7 @@ analyzer with MSVC and asserts it reaches the same verdicts as the dev version
 on the shared fixtures (GOVERNANCE.md Rule 3). See `cpp/README.md`.
 
 The viewer exposes a small `window.__viewer` hook (camera, controls, mesh,
-materials, clip planes, and the latest health verdict) which the test suite
+materials, clip planes, latest health/metrics, and measurement state) which the test suite
 reads to assert on exact state rather than guessing from pixels. It is inert
 during normal use.
 
@@ -147,7 +159,8 @@ during normal use.
 - Faces are shaded `DoubleSide` and normals are recomputed from the geometry, so
   STLs with missing or inconsistent face winding still display correctly.
 - Not supported: multiple objects per file as separate nodes (multi-solid ASCII
-  STLs are merged into one mesh), colour/material attributes, or measurement.
+  STLs are merged into one mesh), colour/material attributes, automatic mesh
+  repair, STL unit metadata, or dimensioned-model export.
 - Section clipping is cosmetic only — the cut face is hollow (you see the inside
   of the shell, not a solid cap). For a capped cross-section you'd need CSG or
   stencil-buffer capping, which is not implemented.
