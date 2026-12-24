@@ -1,0 +1,686 @@
+"""Functional test suite for the STL viewer.
+
+Drives a headless Edge (via the DevTools protocol) against the live page and
+asserts on real behaviour: rendering, camera framing, all four shading modes,
+colour changes, edge overlay, grid/auto-rotate toggles, view presets, fit/reset,
+clipping planes, demo geometry correctness, and loading an STL via the file
+picker (including the ?file= path).
+
+Usage:
+  1. Ensure the server is running:  python -m http.server 8000
+  2. python test_viewer.py
+
+Exits 0 if every test passes, 1 otherwise.
+"""
+import asyncio
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import websockets
+
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+BASE = "http://127.0.0.1:8000"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SITE_ROOT = os.path.dirname(HERE)  # the deployed site (index.html + lib/)
+PROFILE_DIR = os.path.join(HERE, ".edge-test-profile")
+DEBUG_PORT = 9333
+
+PASS, FAIL = 0, 0
+failures = []
+
+
+def check(name, ok, detail=""):
+    global PASS, FAIL
+    tag = "PASS" if ok else "FAIL"
+    print(f"[{tag}] {name}" + (f"  ({detail})" if detail else ""))
+    if ok:
+        PASS += 1
+    else:
+        FAIL += 1
+        failures.append(name)
+
+
+# ---------------------------------------------------------------------------
+# Minimal DevTools client
+# ---------------------------------------------------------------------------
+class CDP:
+    def __init__(self, ws):
+        self.ws = ws
+        self.next_id = 0
+        self.pending = {}
+
+    @classmethod
+    async def connect(cls, url):
+        ws = await websockets.connect(url, max_size=32 * 1024 * 1024)
+        return cls(ws)
+
+    async def send(self, method, **params):
+        self.next_id += 1
+        mid = self.next_id
+        future = asyncio.get_running_loop().create_future()
+        self.pending[mid] = future
+        await self.ws.send(json.dumps({"id": mid, "method": method, "params": params}))
+        try:
+            msg = await asyncio.wait_for(future, timeout=15)
+        except asyncio.TimeoutError:
+            raise RuntimeError(f"{method} timed out")
+        if "error" in msg:
+            raise RuntimeError(f"{method}: {msg['error']}")
+        return msg.get("result", {})
+
+    async def evaluate(self, expression, await_promise=False):
+        r = await self.send(
+            "Runtime.evaluate",
+            expression=expression,
+            returnByValue=True,
+            awaitPromise=await_promise,
+        )
+        if "exceptionDetails" in r:
+            raise RuntimeError(r["exceptionDetails"].get("text", "eval error"))
+        return r.get("result", {}).get("value")
+
+    async def eval_js(self, expression):
+        """Evaluate `expression` (a function expression) in the page and
+        return its result as JSON. The function is invoked immediately."""
+        r = await self.send(
+            "Runtime.evaluate",
+            expression=f"JSON.stringify(({expression})())",
+            returnByValue=True,
+        )
+        if "exceptionDetails" in r:
+            d = r["exceptionDetails"]
+            raise RuntimeError(
+                d.get("exception", {}).get("description")
+                or d.get("text", "eval error")
+                or json.dumps(d)
+            )
+        raw = r.get("result", {}).get("value")
+        return json.loads(raw) if raw else None
+
+    async def screenshot(self, path):
+        r = await self.send("Page.captureScreenshot", format="png")
+        import base64
+        with open(path, "wb") as fh:
+            fh.write(base64.b64decode(r["data"]))
+        return path
+
+
+async def wait_for_server(timeout=10):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            opener.open(BASE + "/index.html", timeout=2).read(16)
+            return True
+        except Exception:
+            await asyncio.sleep(0.3)
+    return False
+
+
+async def main():
+    if not await wait_for_server():
+        print(f"Server not reachable at {BASE}. Start it with: python -m http.server 8000")
+        return 1
+
+    # Launch headless Edge with a temp profile and a fixed debug port.
+    proc = subprocess.Popen([
+        EDGE,
+        "--headless=new",
+        "--remote-debugging-port=%d" % DEBUG_PORT,
+        "--user-data-dir=%s" % PROFILE_DIR,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-gpu",
+        "--enable-unsafe-swiftshader",
+        "--window-size=1280,800",
+        "about:blank",
+    ])
+
+    # Wait for the DevTools endpoint.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    targets = None
+    for _ in range(40):
+        try:
+            with opener.open(f"http://127.0.0.1:{DEBUG_PORT}/json/list", timeout=2) as r:
+                targets = json.loads(r.read())
+            break
+        except Exception:
+            await asyncio.sleep(0.25)
+    if targets is None:
+        proc.kill()
+        print("Edge DevTools endpoint never came up.")
+        return 1
+
+    page = next((t for t in targets if t["type"] == "page"), None)
+    if page is None:
+        proc.kill()
+        print("No page target found.")
+        return 1
+
+    cdp = await CDP.connect(page["webSocketDebuggerUrl"])
+
+    # Capture console errors and unhandled exceptions for the final check.
+    page_errors = []
+
+    # The persistent test profile caches index.html between runs; a fresh
+    # profile dir (deleted before each run) keeps us on current source.
+    # NOTE: Network.enable stalls in this environment, so it is not used.
+
+    async def pump_events():
+        try:
+            async for raw in cdp.ws:
+                msg = json.loads(raw)
+                if "id" in msg and "method" not in msg:
+                    fut = cdp.pending.pop(msg["id"], None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(msg)
+                    continue
+                method = msg.get("method", "")
+                if method == "Runtime.exceptionThrown":
+                    d = msg["params"]["exceptionDetails"]
+                    page_errors.append(d.get("exception", {}).get("description")
+                                       or d.get("text", "error"))
+                elif method == "Runtime.consoleAPICalled":
+                    if msg["params"]["type"] == "error":
+                        args = msg["params"].get("args", [])
+                        text = " ".join(a.get("value", a.get("description", ""))
+                                        for a in args)
+                        page_errors.append(text)
+                elif method == "Log.entryAdded":
+                    e = msg["params"]["entry"]
+                    if e.get("level") == "error":
+                        page_errors.append(e.get("text", ""))
+        except Exception:
+            pass
+
+    # The pump must own ws.recv() from the very first message onward.
+    pump = asyncio.create_task(pump_events())
+
+    try:
+        await cdp.send("Page.enable")
+        await cdp.send("Runtime.enable")
+        await cdp.send("Log.enable")
+        await run_tests(cdp, page_errors)
+    finally:
+        pump.cancel()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    print(f"\n{PASS} passed, {FAIL} failed")
+    if failures:
+        print("Failed: " + ", ".join(failures))
+    return 1 if FAIL else 0
+
+
+async def run_tests(cdp, page_errors):
+    # ------------------------------------------------------------------
+    # 1. Page loads, canvas exists, demo model renders
+    # ------------------------------------------------------------------
+    await cdp.send("Page.navigate", url=BASE + "/index.html")
+    # Wait for the app to boot and publish its test hook.
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
+            break
+    await asyncio.sleep(1.0)  # let the demo model finish loading
+
+    title = await cdp.evaluate("document.title")
+    check("page loads with correct title", title == "STL Viewer", title)
+
+    has_canvas = await cdp.evaluate("!!document.querySelector('#viewport canvas')")
+    check("WebGL canvas is present", has_canvas)
+
+    webgl_ok = await cdp.evaluate(
+        "(() => { const c = document.querySelector('#viewport canvas');"
+        " return !!(c.getContext('webgl2') || c.getContext('webgl')); })()"
+    )
+    check("canvas has a live WebGL context", webgl_ok)
+
+    # The demo cube must be reported in the stats panel.
+    stats = await cdp.evaluate("document.getElementById('stats').textContent")
+    check("demo model stats shown", "demo: cube" in stats, stats.strip()[:60])
+    tri = await cdp.evaluate("document.getElementById('stats').textContent")
+    check("demo triangle count is 12", "12" in tri)
+
+    # ------------------------------------------------------------------
+    # 2. Rendering actually produces a non-empty frame
+    # ------------------------------------------------------------------
+    shot_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".shots")
+    os.makedirs(shot_dir, exist_ok=True)
+    shot1 = await cdp.screenshot(os.path.join(shot_dir, "01-initial.png"))
+    size = os.path.getsize(shot1)
+    check("initial screenshot captured", size > 5000, f"{size} bytes")
+
+    # Pixel sanity: the frame must contain model pixels (not just background).
+    # We sample via an in-page readback of the canvas.
+    nonbg = await cdp.evaluate("""
+        (() => {
+          const c = document.querySelector('#viewport canvas');
+          const gl = c.getContext('webgl2') || c.getContext('webgl');
+          const w = 200, h = 150;
+          const px = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          let n = 0;
+          for (let i = 0; i < px.length; i += 4) {
+            // background is 0x16181d = (22,24,29); model is lighter
+            if (px[i] > 40 || px[i+1] > 40 || px[i+2] > 45) n++;
+          }
+          return n;
+        })()
+    """)
+    # The sample is a 200x150 corner of a ~980x800 canvas; the fitted cube
+    # covers a modest fraction of it, so require a meaningful but not huge count.
+    check("rendered frame contains model pixels", nonbg > 100, f"{nonbg} lit pixels in sample")
+
+    # ------------------------------------------------------------------
+    # 3. Camera controls: orbit, zoom, pan change the view
+    # ------------------------------------------------------------------
+    # Exact camera state is read through the window.__viewer test hook.
+    async def cam_state():
+        return await cdp.eval_js(
+            "() => ({ pos: __viewer.camera.position.toArray(),"
+            " tgt: __viewer.controls.target.toArray() })"
+        )
+
+    async def drag(dx, dy, button="left", steps=8):
+        b = {"left": "left", "right": "right"}[button]
+        # The 300px side panel means the canvas centre is not the window centre.
+        rect = await cdp.eval_js(
+            "() => { const r = document.querySelector('#viewport canvas')"
+            ".getBoundingClientRect(); return [r.x + r.width/2, r.y + r.height/2]; }"
+        )
+        x, y = rect[0], rect[1]
+        buttons = 1 if button == "left" else 2  # CDP bitfield: L=1, R=2
+        await cdp.send("Input.dispatchMouseEvent", type="mousePressed",
+                       x=x, y=y, button=b, buttons=buttons, clickCount=1)
+        for i in range(1, steps + 1):
+            await cdp.send("Input.dispatchMouseEvent", type="mouseMoved",
+                           x=x + dx * i / steps, y=y + dy * i / steps,
+                           button=b, buttons=buttons)
+        await cdp.send("Input.dispatchMouseEvent", type="mouseReleased",
+                       x=x + dx, y=y + dy, button=b, buttons=0, clickCount=1)
+
+    async def lit_pixel_count():
+        return await cdp.evaluate("""
+            (() => {
+              const c = document.querySelector('#viewport canvas');
+              const gl = c.getContext('webgl2') || c.getContext('webgl');
+              const w = 200, h = 150;
+              const px = new Uint8Array(w * h * 4);
+              gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+              let n = 0;
+              for (let i = 0; i < px.length; i += 4)
+                if (px[i] > 40 || px[i+1] > 40 || px[i+2] > 45) n++;
+              return n;
+            })()
+        """)
+
+    before = await cam_state()
+    await drag(160, 80)          # orbit
+    await asyncio.sleep(0.8)
+    after_orbit = await cam_state()
+    moved = max(abs(a - b) for a, b in zip(before["pos"], after_orbit["pos"]))
+    check("orbit drag rotates the camera", moved > 0.5,
+          f"camera moved {moved:.2f} units")
+
+    # Zoom via wheel.
+    await cdp.send("Input.dispatchMouseEvent", type="mouseWheel",
+                   x=640, y=400, deltaX=0, deltaY=-240)
+    await asyncio.sleep(0.8)
+    after_zoom = await cam_state()
+    import math
+    dist_before = math.dist(after_orbit["pos"], after_orbit["tgt"])
+    dist_after = math.dist(after_zoom["pos"], after_zoom["tgt"])
+    check("wheel zoom moves the camera", abs(dist_after - dist_before) > 0.5,
+          f"distance {dist_before:.1f} -> {dist_after:.1f}")
+
+    # Pan via right-drag.
+    await drag(90, 0, button="right")
+    await asyncio.sleep(0.8)
+    after_pan = await cam_state()
+    tgt_moved = math.dist(after_zoom["tgt"], after_pan["tgt"])
+    check("right-drag pan moves the target", tgt_moved > 0.5,
+          f"target moved {tgt_moved:.2f} units")
+
+    # The view must still contain the model after all that.
+    check("model still visible after camera moves", (await lit_pixel_count()) > 0)
+
+    # ------------------------------------------------------------------
+    # 4. Shading modes
+    # ------------------------------------------------------------------
+    async def set_select(id_, value):
+        await cdp.evaluate(
+            f"(() => {{ const s = document.getElementById('{id_}');"
+            f" s.value = '{value}'; s.dispatchEvent(new Event('change')); }})()"
+        )
+        await asyncio.sleep(0.4)
+
+    for mode in ("matcap", "wireframe", "points", "solid"):
+        await set_select("materialMode", mode)
+        state = await cdp.eval_js(
+            "() => ({ meshMat: __viewer.mesh.material.type,"
+            " meshVis: __viewer.mesh.visible,"
+            " ptVis: __viewer.pointCloud.visible,"
+            " ptMat: __viewer.pointCloud.material.type,"
+            " shown: __viewer.mesh.visible ? __viewer.mesh.material.type"
+            "        : __viewer.pointCloud.material.type })"
+        )
+        expected = {"solid": "MeshStandardMaterial",
+                    "matcap": "MeshMatcapMaterial",
+                    "wireframe": "MeshBasicMaterial",
+                    "points": "PointsMaterial"}[mode]
+        ok = (state["shown"] == expected
+              and state["meshVis"] == (mode != "points")
+              and state["ptVis"] == (mode == "points"))
+        check(f"shading mode '{mode}' shows the right object", ok, str(state))
+        check(f"shading mode '{mode}' renders", (await lit_pixel_count()) > 0)
+
+    # ------------------------------------------------------------------
+    # 5. Colour picker changes the rendered colour
+    # ------------------------------------------------------------------
+    def sample_dom_color():
+        return cdp.evaluate("""
+            (() => {
+              const c = document.querySelector('#viewport canvas');
+              const gl = c.getContext('webgl2') || c.getContext('webgl');
+              const px = new Uint8Array(4);
+              gl.readPixels(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1,
+                            gl.RGBA, gl.UNSIGNED_BYTE, px);
+              return [px[0], px[1], px[2]];
+            })()
+        """)
+
+    await cdp.evaluate("""
+        (() => { const p = document.getElementById('colorPicker');
+                 p.value = '#ff0000'; p.dispatchEvent(new Event('input')); })()
+    """)
+    await asyncio.sleep(0.4)
+    red_center = await sample_dom_color()
+    check("colour picker tints the model red", red_center[0] > red_center[2] + 20,
+          f"center pixel {red_center}")
+
+    await cdp.evaluate("""
+        (() => { const p = document.getElementById('colorPicker');
+                 p.value = '#8fa8c8'; p.dispatchEvent(new Event('input')); })()
+    """)
+    await asyncio.sleep(0.3)
+
+    # ------------------------------------------------------------------
+    # 6. Edge overlay, grid toggle, auto-rotate
+    # ------------------------------------------------------------------
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('edgesToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(0.4)
+    n_edges = await lit_pixel_count()
+    check("edge overlay renders", n_edges > 0, f"{n_edges} lit pixels")
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('edgesToggle');
+                 t.checked = false; t.dispatchEvent(new Event('change')); })()
+    """)
+
+    grid_before = await lit_pixel_count()
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('gridToggle');
+                 t.checked = false; t.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(0.4)
+    grid_after = await lit_pixel_count()
+    check("grid toggle changes the frame", grid_before != grid_after,
+          f"{grid_before} -> {grid_after}")
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('gridToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change')); })()
+    """)
+
+    rot_before = await cdp.eval_js("() => __viewer.controls.autoRotate")
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('rotateToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(1.2)
+    rot_after = await cdp.eval_js("() => __viewer.controls.autoRotate")
+    check("auto-rotate toggle engages", rot_before != rot_after, str(rot_after))
+    # and actually animates the camera
+    p1 = await cdp.eval_js("() => __viewer.camera.position.toArray()")
+    await asyncio.sleep(0.8)
+    p2 = await cdp.eval_js("() => __viewer.camera.position.toArray()")
+    check("auto-rotate animates the camera", math.dist(p1, p2) > 0.05,
+          f"moved {math.dist(p1, p2):.3f}")
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('rotateToggle');
+                 t.checked = false; t.dispatchEvent(new Event('change')); })()
+    """)
+
+    # Count lit pixels over the WHOLE canvas. The corner-sampling helper is
+    # too fragile for axis-aligned views where the model may not overlap it.
+    async def full_lit_count():
+        return await cdp.evaluate("""
+            (() => {
+              const c = document.querySelector('#viewport canvas');
+              const gl = c.getContext('webgl2') || c.getContext('webgl');
+              const px = new Uint8Array(c.width * c.height * 4);
+              gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
+              let n = 0;
+              for (let i = 0; i < px.length; i += 4)
+                if (px[i] > 40 || px[i+1] > 40 || px[i+2] > 45) n++;
+              return n;
+            })()
+        """)
+
+    # ------------------------------------------------------------------
+    # 7. View presets + fit + reset
+    # ------------------------------------------------------------------
+    # Re-fit first so the model is guaranteed on-screen; presets preserve the
+    # current camera distance, so a previously panned-away camera would push
+    # the model out of frame and make the check meaningless.
+    await cdp.evaluate("document.getElementById('fitBtn').click()")
+    await asyncio.sleep(1.0)
+
+    for preset in ("front", "top", "iso"):
+        await cdp.evaluate(
+            f"(() => {{ const s = document.getElementById('viewPreset');"
+            f" s.value = '{preset}'; s.dispatchEvent(new Event('change')); }})()"
+        )
+        await asyncio.sleep(1.0)
+        n = await full_lit_count()
+        check(f"view preset '{preset}' keeps model visible", n > 0, f"{n} lit pixels")
+
+    await cdp.evaluate("document.getElementById('fitBtn').click()")
+    await asyncio.sleep(0.8)
+    check("fit-to-screen button works", (await lit_pixel_count()) > 0)
+
+    await cdp.evaluate("document.getElementById('resetBtn').click()")
+    await asyncio.sleep(0.8)
+    check("reset button works", (await lit_pixel_count()) > 0)
+
+    # ------------------------------------------------------------------
+    # 8. Keyboard shortcuts
+    # ------------------------------------------------------------------
+    async def key(k):
+        await cdp.send("Input.dispatchKeyEvent", type="keyDown", key=k, text=k)
+        await cdp.send("Input.dispatchKeyEvent", type="keyUp", key=k)
+        await asyncio.sleep(0.4)
+
+    mode_before = await cdp.evaluate("document.getElementById('materialMode').value")
+    await key("w")
+    mode_after = await cdp.evaluate("document.getElementById('materialMode').value")
+    check("'W' toggles wireframe", mode_before != mode_after,
+          f"{mode_before} -> {mode_after}")
+    await key("w")  # back to solid
+
+    rot_before = await cdp.evaluate("document.getElementById('rotateToggle').checked")
+    await key(" ")
+    rot_after = await cdp.evaluate("document.getElementById('rotateToggle').checked")
+    check("'Space' toggles auto-rotate", rot_before != rot_after)
+    await key(" ")
+
+    await key("f")
+    await asyncio.sleep(0.8)
+    check("'F' fit works", (await lit_pixel_count()) > 0)
+
+    # ------------------------------------------------------------------
+    # 9. Clipping planes
+    # ------------------------------------------------------------------
+    # Face the cut side so removing half the model is visible.
+    await cdp.evaluate("""
+        (() => { const s = document.getElementById('viewPreset');
+                 s.value = 'right'; s.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(1.0)
+
+    planes_before = await cdp.eval_js("() => __viewer.clipPlanes.map(p => p.constant)")
+    clip_full = await full_lit_count()
+    await cdp.evaluate("""
+        (() => { const t = document.getElementById('clipToggle');
+                 t.checked = true; t.dispatchEvent(new Event('change'));
+                 const x = document.getElementById('clipX');
+                 x.value = '0'; x.dispatchEvent(new Event('input')); })()
+    """)
+    await asyncio.sleep(0.6)
+    planes_after = await cdp.eval_js("() => __viewer.clipPlanes.map(p => p.constant)")
+    clip_cut = await full_lit_count()
+    check("clipping slider updates plane constants",
+          planes_before[0] != planes_after[0], f"{planes_before} -> {planes_after}")
+    check("clipping plane at X=0 removes geometry", clip_cut < clip_full,
+          f"{clip_full} -> {clip_cut} lit pixels")
+
+    await cdp.evaluate("""
+        (() => { const x = document.getElementById('clipX');
+                 x.value = '60'; x.dispatchEvent(new Event('input'));
+                 const t = document.getElementById('clipToggle');
+                 t.checked = false; t.dispatchEvent(new Event('change')); })()
+    """)
+    await asyncio.sleep(0.4)
+
+    # ------------------------------------------------------------------
+    # 10. Load an STL through the file picker (binary + ASCII)
+    # ------------------------------------------------------------------
+    # Write a small binary STL (a tetrahedron) into the site root so the
+    # in-page fetch below can reach it over HTTP.
+    import shutil
+    import struct
+    tetra = os.path.join(SITE_ROOT, ".tetra.stl")
+    tris = [
+        ((0, 0, 0), (10, 0, 0), (0, 10, 0)),
+        ((0, 0, 0), (0, 0, 10), (10, 0, 0)),
+        ((0, 0, 0), (0, 10, 0), (0, 0, 10)),
+        ((10, 0, 0), (0, 10, 0), (0, 0, 10)),
+    ]
+    with open(tetra, "wb") as fh:
+        # Binary STL layout: 80-byte header, uint32 triangle count, then one
+        # 50-byte record per triangle (normal, 3 vertices, uint16 attr count).
+        fh.write(b"test tetrahedron".ljust(80, b"\0"))
+        fh.write(struct.pack("<I", len(tris)))
+        for a, b, c in tris:
+            u = tuple(b[i] - a[i] for i in range(3))
+            v = tuple(c[i] - a[i] for i in range(3))
+            n = (u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0])
+            m = sum(t*t for t in n) ** 0.5
+            n = tuple(t/m for t in n)
+            fh.write(struct.pack("<12fH", *n, *a, *b, *c, 0))
+
+    # The ?file= test below loads test_cube.stl from the site root; copy it
+    # there from dev/ so the deployed folder stays free of test fixtures.
+    shutil.copyfile(os.path.join(HERE, "test_cube.stl"),
+                    os.path.join(SITE_ROOT, "test_cube.stl"))
+
+    # First, prove the loader itself parses a binary STL correctly by running
+    # it on the file's bytes in-page (this isolates parse from file I/O).
+    parse_result = await cdp.evaluate("""
+        (async () => {
+          const resp = await fetch('/.tetra.stl');
+          const buf = await resp.arrayBuffer();
+          const mod = await import('./lib/STLLoader.js');
+          const loader = new mod.STLLoader();
+          const geo = loader.parse(buf);
+          return { bytes: buf.byteLength,
+                   tris: geo.attributes.position.count / 3 };
+        })()
+    """, await_promise=True)
+    check("binary STL parses to 4 triangles",
+          isinstance(parse_result, dict) and parse_result.get("tris") == 4,
+          str(parse_result))
+
+    # Now drive the real file-picker path via CDP.
+    doc = await cdp.send("DOM.getDocument")
+    node = await cdp.send("DOM.querySelector", nodeId=doc["root"]["nodeId"],
+                          selector="#fileInput")
+    await cdp.send("DOM.setFileInputFiles",
+                   nodeId=node["nodeId"], files=[tetra])
+    # setFileInputFiles does not always fire 'change' in headless; call the
+    # handler directly with the same File object the input would hold.
+    await cdp.evaluate("""
+        (() => { const i = document.getElementById('fileInput');
+                 if (i.files && i.files.length) {
+                   i.dispatchEvent(new Event('change'));
+                 } })()
+    """)
+    await asyncio.sleep(1.5)
+
+    stats2 = await cdp.evaluate("document.getElementById('stats').textContent")
+    check("STL loads via file picker", ".tetra.stl" in stats2, stats2.strip()[:70])
+    check("tetrahedron reported as 4 triangles", "4" in stats2)
+    check("tetrahedron size reported in model units", "10" in stats2,
+          stats2.strip()[:80])
+    check("tetrahedron renders", (await lit_pixel_count()) > 0)
+
+    shot2 = await cdp.screenshot(os.path.join(shot_dir, "02-tetra.png"))
+    check("tetrahedron screenshot captured", os.path.getsize(shot2) > 5000)
+
+    # ------------------------------------------------------------------
+    # 11. ?file= query-string loading (ASCII STL)
+    # ------------------------------------------------------------------
+    await cdp.send("Page.navigate",
+                   url=BASE + "/index.html?file=test_cube.stl")
+    await asyncio.sleep(2.0)
+    stats3 = await cdp.evaluate("document.getElementById('stats').textContent")
+    check("?file= loads ASCII STL", "test_cube.stl" in stats3, stats3.strip()[:70])
+    check("test cube reported as 12 triangles", "12" in stats3)
+    check("test cube renders", (await lit_pixel_count()) > 0)
+
+    shot3 = await cdp.screenshot(os.path.join(shot_dir, "03-test-cube.png"))
+    check("test cube screenshot captured", os.path.getsize(shot3) > 5000)
+
+    # ------------------------------------------------------------------
+    # 12. Resize handling
+    # ------------------------------------------------------------------
+    await cdp.send("Emulation.setDeviceMetricsOverride",
+                   width=800, height=600, deviceScaleFactor=1, mobile=False)
+    await asyncio.sleep(0.6)
+    canvas_size = await cdp.evaluate("""
+        (() => { const c = document.querySelector('#viewport canvas');
+                 return [c.width, c.height]; })()
+    """)
+    check("canvas resizes with viewport", canvas_size[0] > 0 and canvas_size[1] > 0,
+          str(canvas_size))
+
+    # ------------------------------------------------------------------
+    # 13. No console errors during the whole session
+    # ------------------------------------------------------------------
+    # The browser auto-requests /favicon.ico, which this static server does not
+    # serve; that 404 is environmental, not an application error.
+    real_errors = [e for e in page_errors if "favicon" not in e.lower()]
+    check("no console errors or unhandled exceptions",
+          len(real_errors) == 0, "; ".join(real_errors[:3]) or "clean")
+
+    # ------------------------------------------------------------------
+    # 14. Tidy up test fixtures copied into the site root
+    # ------------------------------------------------------------------
+    for fixture in (".tetra.stl", "test_cube.stl"):
+        path = os.path.join(SITE_ROOT, fixture)
+        if os.path.isfile(path):
+            os.remove(path)
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

@@ -1,0 +1,20 @@
+# Test/browser artefacts produced by dev/test_viewer.py
+dev/.edge-test-profile/
+dev/.shots/
+dev/*.log
+
+# Test fixtures copied into the site root at runtime and cleaned up after
+.tetra.stl
+test_cube.stl
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python
+__pycache__/
+*.pyc

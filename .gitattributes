@@ -1,0 +1,11 @@
+# Normalise line endings in the repository to LF.
+# Checkouts on any platform will use LF too, so the bundle behaves identically
+# no matter how the receiving machine's core.autocrlf is configured.
+* text=auto eol=lf
+
+# Keep the vendored library bytes byte-identical to upstream.
+*.min.js text eol=lf
+
+# Binary files must never be touched by line-ending conversion.
+*.png binary
+*.stl binary

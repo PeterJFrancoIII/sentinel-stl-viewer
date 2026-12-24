@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%234f8cff'/%3E%3Cpath d='M8 3l4 2.5v5L8 13l-4-2.5v-5z' fill='none' stroke='white' stroke-width='1.2'/%3E%3C/svg%3E">
+<title>STL Viewer</title>
+<style>
+  :root {
+    --bg: #16181d;
+    --panel: #1f2229;
+    --panel-border: #2e323b;
+    --text: #e6e8ec;
+    --text-dim: #9aa0ab;
+    --accent: #4f8cff;
+    --accent-hover: #6b9eff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
+  #viewport { position: absolute; inset: 0 300px 0 0; }
+  #viewport canvas { display: block; }
+
+  #panel {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 300px;
+    background: var(--panel); border-left: 1px solid var(--panel-border);
+    padding: 14px; overflow-y: auto;
+  }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); margin: 18px 0 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  .row label { color: var(--text-dim); }
+  button {
+    background: var(--accent); border: 0; color: #fff; border-radius: 6px;
+    padding: 7px 12px; cursor: pointer; font-size: 13px; width: 100%;
+  }
+  button:hover { background: var(--accent-hover); }
+  button.secondary { background: #2a2e37; }
+  button.secondary:hover { background: #353a45; }
+  input[type="color"] { width: 42px; height: 26px; border: 1px solid var(--panel-border); border-radius: 4px; background: none; padding: 1px; cursor: pointer; }
+  input[type="range"] { width: 130px; accent-color: var(--accent); }
+  select {
+    background: #2a2e37; color: var(--text); border: 1px solid var(--panel-border);
+    border-radius: 5px; padding: 4px 6px; font-size: 12px;
+  }
+  .checkbox { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+  .checkbox input { accent-color: var(--accent); }
+  #dropzone {
+    border: 2px dashed var(--panel-border); border-radius: 8px; padding: 18px 10px;
+    text-align: center; color: var(--text-dim); cursor: pointer; margin-bottom: 6px;
+  }
+  #dropzone.dragover { border-color: var(--accent); color: var(--text); }
+  #stats { color: var(--text-dim); line-height: 1.7; word-break: break-all; }
+  #stats b { color: var(--text); font-weight: 600; }
+  #help { color: var(--text-dim); line-height: 1.7; }
+  #help b { color: var(--text); }
+  #toast {
+    position: absolute; left: 50%; top: 18px; transform: translateX(-50%);
+    background: #c0392b; color: #fff; padding: 8px 16px; border-radius: 6px;
+    opacity: 0; transition: opacity .3s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+  kbd { background: #2a2e37; border-radius: 3px; padding: 1px 5px; font-family: inherit; }
+</style>
+</head>
+<body>
+<div id="viewport"></div>
+<div id="toast"></div>
+
+<div id="panel">
+  <h1>STL Viewer</h1>
+
+  <div id="dropzone">
+    <b>Drop an .STL file here</b><br>or click to browse
+    <input type="file" id="fileInput" accept=".stl" hidden>
+  </div>
+  <button id="openBtn">Open STL file…</button>
+
+  <div id="infoSection" hidden>
+    <h2>Model</h2>
+    <div id="stats"></div>
+  </div>
+
+  <h2>Display</h2>
+  <div class="row">
+    <label>Shading</label>
+    <select id="materialMode">
+      <option value="solid">Solid</option>
+      <option value="matcap">Matcap (easy on eyes)</option>
+      <option value="wireframe">Wireframe</option>
+      <option value="points">Points</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>Material color</label>
+    <input type="color" id="colorPicker" value="#8fa8c8">
+  </div>
+  <div class="row">
+    <label>Edge highlight</label>
+    <input type="checkbox" id="edgesToggle">
+  </div>
+  <div class="row">
+    <label>Ground grid</label>
+    <input type="checkbox" id="gridToggle" checked>
+  </div>
+  <div class="row">
+    <label>Auto-rotate</label>
+    <input type="checkbox" id="rotateToggle">
+  </div>
+
+  <h2>Section</h2>
+  <div class="row">
+    <label>Clipping planes</label>
+    <input type="checkbox" id="clipToggle">
+  </div>
+  <div class="row">
+    <label>Cut along X</label>
+    <input type="range" id="clipX" min="-60" max="60" step="0.5" value="60">
+  </div>
+  <div class="row">
+    <label>Cut along Y</label>
+    <input type="range" id="clipY" min="-60" max="60" step="0.5" value="60">
+  </div>
+  <div class="row">
+    <label>Cut along Z</label>
+    <input type="range" id="clipZ" min="-60" max="60" step="0.5" value="60">
+  </div>
+
+  <h2>Export</h2>
+  <button class="secondary" id="shotBtn">Save screenshot (PNG)</button>
+
+  <h2>View</h2>
+  <div class="row">
+    <button class="secondary" id="fitBtn">Fit to screen (F)</button>
+  </div>
+  <div class="row">
+    <select id="viewPreset" style="width:130px">
+      <option value="">Set view…</option>
+      <option value="front">Front</option>
+      <option value="back">Back</option>
+      <option value="left">Left</option>
+      <option value="right">Right</option>
+      <option value="top">Top</option>
+      <option value="bottom">Bottom</option>
+      <option value="iso">Isometric</option>
+    </select>
+    <button class="secondary" id="resetBtn" style="width:auto">Reset (R)</button>
+  </div>
+  <div class="row">
+    <label>Rotate speed</label>
+    <input type="range" id="rotateSpeed" min="0.5" max="10" step="0.5" value="4">
+  </div>
+  <div class="row">
+    <label>Zoom speed</label>
+    <input type="range" id="zoomSpeed" min="0.5" max="3" step="0.1" value="1">
+  </div>
+
+  <h2>Controls</h2>
+  <div id="help">
+    <b>Rotate:</b> left-drag<br>
+    <b>Pan:</b> right-drag (or two-finger drag)<br>
+    <b>Zoom:</b> scroll wheel / pinch<br>
+    <b>Fit:</b> <kbd>F</kbd> &nbsp; <b>Reset:</b> <kbd>R</kbd><br>
+    <b>Wireframe:</b> <kbd>W</kbd> &nbsp; <b>Auto-rotate:</b> <kbd>Space</kbd>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from './lib/three.module.min.js';
+import { OrbitControls } from './lib/OrbitControls.js';
+import { STLLoader } from './lib/STLLoader.js';
+
+// ---------- Demo model (a cube, built in code) ----------
+// Shown until the user opens an STL, so the viewer is never empty.
+// A cube is watertight and trivial to verify: 12 triangles, every edge shared
+// by exactly two faces, outward winding, volume = s^3.
+function makeDemoGeometry() {
+  const s = 50; // half-size
+  const pos = [];
+  const quad = (a, b, c, d) => { pos.push(...a, ...b, ...c, ...a, ...c, ...d); };
+  // Each face listed counter-clockwise as seen from outside.
+  quad([-s, -s,  s], [ s, -s,  s], [ s,  s,  s], [-s,  s,  s]); // +z
+  quad([ s, -s, -s], [-s, -s, -s], [-s,  s, -s], [ s,  s, -s]); // -z
+  quad([ s, -s,  s], [ s, -s, -s], [ s,  s, -s], [ s,  s,  s]); // +x
+  quad([-s, -s, -s], [-s, -s,  s], [-s,  s,  s], [-s,  s, -s]); // -x
+  quad([-s,  s,  s], [ s,  s,  s], [ s,  s, -s], [-s,  s, -s]); // +y
+  quad([-s, -s, -s], [ s, -s, -s], [ s, -s,  s], [-s, -s,  s]); // -y
+  return pos;
+}
+
+const viewport = document.getElementById('viewport');
+const toast = document.getElementById('toast');
+
+// ---------- Renderer / scene / camera ----------
+// preserveDrawingBuffer so canvas.toDataURL() can capture a clean frame.
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.localClippingEnabled = true;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x16181d);
+viewport.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 10000);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.1;
+controls.autoRotateSpeed = 4;
+
+// Lights (for solid shading mode)
+scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
+keyLight.position.set(1, 1.4, 1.2);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x8899bb, 0.5);
+fillLight.position.set(-1, -0.5, -1);
+scene.add(fillLight);
+
+const grid = new THREE.GridHelper(100, 20, 0x3a3f4a, 0x262a32);
+scene.add(grid);
+
+// Section planes: each keeps the half-space "coordinate <= slider value".
+// A constant far outside the model disables clipping for that axis.
+const clipPlanes = [
+  new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e6),
+  new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6),
+  new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6),
+];
+
+// Matcap texture for the "easy on eyes" shading mode
+function makeMatcap() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(96, 88, 20, 128, 128, 150);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.35, '#b9c6d8');
+  g.addColorStop(0.75, '#4a5568');
+  g.addColorStop(1, '#1a1e26');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const matcapTexture = makeMatcap();
+
+// ---------- Mesh state ----------
+let mesh = null;          // current display mesh
+let pointCloud = null;    // points representation of the same geometry
+let edgeLines = null;     // optional feature-edge overlay
+let geometry = null;      // loaded (centered) geometry
+let baseSize = 1;         // bounding-sphere radius, used for scaling helpers
+
+const loader = new STLLoader();
+
+function disposeMesh() {
+  if (mesh) scene.remove(mesh);
+  if (pointCloud) scene.remove(pointCloud);
+  if (edgeLines) {
+    scene.remove(edgeLines);
+    edgeLines.geometry.dispose();
+    edgeLines.material.dispose();
+  }
+  // mesh and pointCloud share one geometry; dispose it once.
+  if (mesh) mesh.geometry.dispose();
+  if (materials) {
+    for (const key of ['solid', 'matcap', 'wireframe', 'points']) materials[key].dispose();
+    materials = null;
+  }
+  if (geometry) { geometry.dispose(); geometry = null; }
+  mesh = null; pointCloud = null; edgeLines = null;
+}
+
+function buildMaterials() {
+  const color = new THREE.Color(colorPicker.value);
+  return {
+    // DoubleSide so STLs with inconsistent face winding still shade correctly.
+    solid: new THREE.MeshStandardMaterial({ color, metalness: 0.1, roughness: 0.55, side: THREE.DoubleSide, clippingPlanes: clipPlanes }),
+    matcap: new THREE.MeshMatcapMaterial({ matcap: matcapTexture, color, side: THREE.DoubleSide, clippingPlanes: clipPlanes }),
+    wireframe: new THREE.MeshBasicMaterial({ color, wireframe: true, side: THREE.DoubleSide, clippingPlanes: clipPlanes }),
+    points: new THREE.PointsMaterial({ color, size: Math.max(baseSize / 400, 0.002), sizeAttenuation: true, clippingPlanes: clipPlanes }),
+  };
+}
+
+function materialMode() { return document.getElementById('materialMode').value; }
+
+let materials = null;
+
+function applyMaterial() {
+  if (!mesh) return;
+  const mode = materialMode();
+  const isPoints = mode === 'points';
+
+  // The mesh and the point cloud share one geometry; only one is visible.
+  mesh.visible = !isPoints;
+  if (pointCloud) pointCloud.visible = isPoints;
+  if (!isPoints) mesh.material = materials[mode];
+  if (edgeLines) {
+    edgeLines.visible = document.getElementById('edgesToggle').checked && !isPoints;
+  }
+}
+
+function updateColor() {
+  if (!materials) return;
+  const color = new THREE.Color(colorPicker.value);
+  for (const key of ['solid', 'matcap', 'wireframe', 'points']) {
+    materials[key].color.copy(color);
+  }
+}
+
+function loadSTL(buffer, name) {
+  let geo;
+  try {
+    geo = loader.parse(buffer);
+  } catch (err) {
+    showToast('Could not parse STL: ' + err.message);
+    return;
+  }
+  loadGeometry(geo, name);
+}
+
+function loadGeometry(geo, name) {
+  const triCount = geo.attributes.position.count / 3;
+
+  disposeMesh();
+
+  // Center geometry and normalize to a convenient size
+  geo.computeBoundingBox();
+  const center = new THREE.Vector3();
+  geo.boundingBox.getCenter(center);
+  geo.translate(-center.x, -center.y, -center.z);
+  geo.computeBoundingSphere();
+  const scale = 50 / Math.max(geo.boundingSphere.radius, 1e-6);
+  geo.scale(scale, scale, scale);
+  geo.computeBoundingSphere();
+  baseSize = geo.boundingSphere.radius;
+
+  // Derive vertex normals from the geometry so shading works even when the
+  // STL ships no normals or has inconsistent face winding.
+  geo.computeVertexNormals();
+
+  geometry = geo;
+  materials = buildMaterials();
+
+  const mode = materialMode();
+  mesh = new THREE.Mesh(geometry, materials[mode === 'points' ? 'solid' : mode]);
+  pointCloud = new THREE.Points(geometry, materials.points);
+  scene.add(mesh);
+  scene.add(pointCloud);
+
+  // Feature-edge overlay (off by default)
+  const edges = new THREE.EdgesGeometry(geometry, 25);
+  edgeLines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0b0d10 }));
+  edgeLines.visible = false;
+  scene.add(edgeLines);
+
+  applyMaterial();
+  fitToScreen();
+
+  // Stats (size is reported in the model's original units)
+  geo.computeBoundingBox();
+  const boxSize = new THREE.Vector3();
+  geo.boundingBox.getSize(boxSize);
+  boxSize.multiplyScalar(1 / scale);
+  document.getElementById('infoSection').hidden = false;
+  document.getElementById('stats').innerHTML =
+    `<b>${name}</b><br>` +
+    `Triangles: <b>${triCount.toLocaleString()}</b><br>` +
+    `Size: ${boxSize.x.toPrecision(4)} × ${boxSize.y.toPrecision(4)} × ${boxSize.z.toPrecision(4)} (model units)`;
+
+  // Resize grid sensibly to the model
+  const gridSize = Math.ceil(baseSize * 4 / 20) * 20;
+  grid.scale.setScalar(Math.max(gridSize / 100, 0.05));
+}
+
+// ---------- Camera framing ----------
+function fitToScreen(instant = false) {
+  if (!mesh) return;
+  const radius = geometry.boundingSphere.radius;
+  const dist = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.15;
+  const dir = new THREE.Vector3(1, 0.8, 1).normalize();
+  const target = new THREE.Vector3(0, 0, 0);
+  if (instant) {
+    camera.position.copy(target).addScaledVector(dir, dist);
+    controls.target.copy(target);
+    controls.update();
+  } else {
+    animateCameraTo(target.clone().addScaledVector(dir, dist), target);
+  }
+}
+
+// Simple camera tween
+let tween = null;
+function animateCameraTo(pos, target) {
+  tween = {
+    t: 0,
+    fromPos: camera.position.clone(),
+    toPos: pos,
+    fromTarget: controls.target.clone(),
+    toTarget: target,
+  };
+}
+
+const viewDirections = {
+  front:  new THREE.Vector3(0, 0, 1),
+  back:   new THREE.Vector3(0, 0, -1),
+  left:   new THREE.Vector3(-1, 0, 0),
+  right:  new THREE.Vector3(1, 0, 0),
+  top:    new THREE.Vector3(0, 1, 0),
+  bottom: new THREE.Vector3(0, -1, 0),
+  iso:    new THREE.Vector3(1, 0.8, 1).normalize(),
+};
+
+function setView(name) {
+  if (!mesh || !viewDirections[name]) return;
+  const dist = camera.position.distanceTo(controls.target);
+  const target = controls.target.clone();
+  animateCameraTo(target.clone().addScaledVector(viewDirections[name], dist), target);
+}
+
+function resetView() {
+  if (!mesh) return;
+  fitToScreen(true);
+}
+
+// ---------- File loading ----------
+const fileInput = document.getElementById('fileInput');
+const dropzone = document.getElementById('dropzone');
+
+function openFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => loadSTL(reader.result, file.name);
+  reader.onerror = () => showToast('Failed to read file');
+  reader.readAsArrayBuffer(file);
+}
+
+dropzone.addEventListener('click', () => fileInput.click());
+document.getElementById('openBtn').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => openFile(fileInput.files[0]));
+
+for (const el of [dropzone, viewport]) {
+  el.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+  el.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    openFile(e.dataTransfer.files[0]);
+  });
+}
+
+// Support ?file=path/to.stl for local testing via a web server
+const urlFile = new URLSearchParams(location.search).get('file');
+if (urlFile) {
+  fetch(urlFile)
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(buf => loadSTL(buf, urlFile.split('/').pop()))
+    .catch(() => showToast('Could not load ' + urlFile + ' (serve over http, not file://)'));
+}
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 4000);
+}
+
+// ---------- UI wiring ----------
+const colorPicker = document.getElementById('colorPicker');
+const edgesToggle = document.getElementById('edgesToggle');
+const gridToggle = document.getElementById('gridToggle');
+const rotateToggle = document.getElementById('rotateToggle');
+const rotateSpeed = document.getElementById('rotateSpeed');
+const zoomSpeed = document.getElementById('zoomSpeed');
+const materialModeSel = document.getElementById('materialMode');
+const viewPreset = document.getElementById('viewPreset');
+
+colorPicker.addEventListener('input', updateColor);
+edgesToggle.addEventListener('change', applyMaterial);
+gridToggle.addEventListener('change', () => { grid.visible = gridToggle.checked; });
+rotateToggle.addEventListener('change', () => { controls.autoRotate = rotateToggle.checked; });
+rotateSpeed.addEventListener('input', () => { controls.autoRotateSpeed = parseFloat(rotateSpeed.value); });
+zoomSpeed.addEventListener('input', () => { controls.zoomSpeed = parseFloat(zoomSpeed.value); });
+materialModeSel.addEventListener('change', applyMaterial);
+document.getElementById('fitBtn').addEventListener('click', () => fitToScreen());
+document.getElementById('resetBtn').addEventListener('click', resetView);
+document.getElementById('shotBtn').addEventListener('click', takeScreenshot);
+viewPreset.addEventListener('change', () => { if (viewPreset.value) { setView(viewPreset.value); viewPreset.selectedIndex = 0; } });
+
+// Clipping
+const clipToggle = document.getElementById('clipToggle');
+const clipX = document.getElementById('clipX');
+const clipY = document.getElementById('clipY');
+const clipZ = document.getElementById('clipZ');
+
+function updateClipping() {
+  if (!clipToggle.checked) {
+    // Reset all planes to "far away" so nothing is clipped
+    clipPlanes[0].constant = 1e6;
+    clipPlanes[1].constant = 1e6;
+    clipPlanes[2].constant = 1e6;
+  } else {
+    clipPlanes[0].constant = parseFloat(clipX.value);
+    clipPlanes[1].constant = parseFloat(clipY.value);
+    clipPlanes[2].constant = parseFloat(clipZ.value);
+  }
+}
+
+clipToggle.addEventListener('change', updateClipping);
+clipX.addEventListener('input', updateClipping);
+clipY.addEventListener('input', updateClipping);
+clipZ.addEventListener('input', updateClipping);
+
+function takeScreenshot() {
+  renderer.render(scene, camera); // ensure the buffer is up to date
+  renderer.domElement.toBlob((blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `stl-screenshot-${Date.now()}.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, select')) return;
+  switch (e.key.toLowerCase()) {
+    case 'f': fitToScreen(); break;
+    case 'r': resetView(); break;
+    case 'w': {
+      const next = materialMode() === 'wireframe' ? 'solid' : 'wireframe';
+      materialModeSel.value = next;
+      applyMaterial();
+      break;
+    }
+    case ' ':
+      e.preventDefault();
+      rotateToggle.checked = !rotateToggle.checked;
+      controls.autoRotate = rotateToggle.checked;
+      break;
+  }
+});
+
+// ---------- Resize + render loop ----------
+function resize() {
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(viewport);
+resize();
+
+camera.position.set(60, 45, 60);
+
+// Show the demo model at startup so the viewer isn't empty.
+(function loadDemo() {
+  const positions = new Float32Array(makeDemoGeometry());
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  loadGeometry(geo, 'demo: cube');
+})();
+
+// Test/automation hook: exposes viewer state for the functional test suite.
+window.__viewer = {
+  camera, controls, scene, renderer,
+  get mesh() { return mesh; },
+  get pointCloud() { return pointCloud; },
+  get edgeLines() { return edgeLines; },
+  get geometry() { return geometry; },
+  get materials() { return materials; },
+  get grid() { return grid; },
+  get clipPlanes() { return clipPlanes; },
+};
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (tween) {
+    tween.t = Math.min(tween.t + dt * 3, 1);
+    const k = 1 - Math.pow(1 - tween.t, 3); // ease-out cubic
+    camera.position.lerpVectors(tween.fromPos, tween.toPos, k);
+    controls.target.lerpVectors(tween.fromTarget, tween.toTarget, k);
+    if (tween.t >= 1) tween = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

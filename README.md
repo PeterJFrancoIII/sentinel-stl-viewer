@@ -1,0 +1,97 @@
+# STL Viewer
+
+A single-page 3D viewer for STL files. No build step, no dependencies to install —
+three.js is vendored in `lib/`, so it works fully offline.
+
+See **[PURPOSE.md](PURPOSE.md)** for what the program is for and why it is
+designed the way it is.
+
+## Run it
+
+ES modules require a web server (`file://` will not work). From this folder:
+
+```
+python -m http.server 8000
+```
+
+Then open <http://localhost:8000>.
+
+A demo cube loads immediately so you can confirm the renderer works before
+opening your own file. A sample model (`dev/test_cube.stl`, 20 mm, watertight)
+is included for smoke-testing; regenerate it with `python dev/make_test_stl.py`.
+
+## Use it
+
+- **Open a model** — click the panel or drag an `.stl` onto the window.
+- **Rotate** — left-drag. **Pan** — right-drag. **Zoom** — scroll wheel or pinch.
+- `F` fit to screen · `R` reset view · `W` toggle wireframe · `Space` auto-rotate.
+
+The panel offers four shading modes (solid, matcap, wireframe, points), a colour
+picker, a feature-edge overlay, a ground grid, and rotate/zoom speed sliders.
+Models are auto-centred and scaled to a fixed view size; the reported dimensions
+are always in the file's own units.
+
+**Sectioning:** enable "Clipping planes" to cut the model along X, Y, or Z with
+the three sliders. Each slider keeps the half-space below its value, so dragging
+a slider to its minimum reveals the interior. Useful for inspecting walls, holes,
+or internal geometry.
+
+**Screenshot:** "Save screenshot (PNG)" captures the current viewport (including
+any active section cut) and downloads it as a PNG.
+
+## Deploying
+
+The site root is this directory, excluding `dev/`. Upload `index.html` and the
+`lib/` folder to any static host — GitHub Pages, Netlify, Cloudflare Pages, S3,
+nginx, or a file share. There is no server-side code to configure, because every
+calculation runs in the visitor's browser.
+
+## Files
+
+| Path | Purpose |
+| --- | --- |
+| `index.html` | The viewer (UI + all application code). **Deployed.** |
+| `lib/three.module.min.js` | Vendored three.js r160. **Deployed.** |
+| `lib/OrbitControls.js` | Camera controls, patched to import the local bundle. **Deployed.** |
+| `lib/STLLoader.js` | STL loader (auto-detects binary and ASCII). **Deployed.** |
+| `PURPOSE.md` | What the program is for and its design rationale. |
+| `dev/check_viewer.py` | Static sanity checks on the viewer. Dev only. |
+| `dev/test_viewer.py` | Full functional test suite driving a headless browser. Dev only. |
+| `dev/make_test_stl.py` | Generates the sample cube, with watertightness/volume checks. Dev only. |
+| `dev/test_cube.stl` | Sample 20 mm cube for smoke-testing. Dev only. |
+
+## Checks
+
+Two levels of verification are available. Run both from inside `dev/`.
+
+**Static** — `python check_viewer.py` verifies that every `getElementById`
+target exists in the markup, that the script's brackets balance, that the
+vendored imports resolve, and that the demo geometry is well-formed.
+
+**Functional** — `python test_viewer.py` drives a headless Microsoft Edge over
+the DevTools protocol against the live page and asserts on real behaviour:
+rendering output (via WebGL pixel readback), orbit/zoom/pan, all four shading
+modes, the colour picker, edge overlay, grid and auto-rotate, view presets,
+fit/reset, keyboard shortcuts, clipping planes, loading a binary STL through
+the file picker, loading an ASCII STL via `?file=`, viewport resizing, and
+absence of console errors. It requires the site to be served on port 8000, plus
+Edge and the `websockets` Python package. It starts its own browser instance, so
+it will not disturb an already-open window; screenshots of each run are written
+to `dev/.shots/`.
+
+The viewer exposes a small `window.__viewer` hook (camera, controls, mesh,
+materials, clip planes) which the test suite reads to assert on exact state
+rather than guessing from pixels. It is inert during normal use.
+
+## Notes
+
+- Large meshes: rendering is a single draw call, so hundreds of thousands of
+  triangles are fine. Loading a very large file blocks the main thread briefly
+  while it parses; there is no worker or progressive loader.
+- Faces are shaded `DoubleSide` and normals are recomputed from the geometry, so
+  STLs with missing or inconsistent face winding still display correctly.
+- Not supported: multiple objects per file as separate nodes (multi-solid ASCII
+  STLs are merged into one mesh), colour/material attributes, or measurement.
+- Section clipping is cosmetic only — the cut face is hollow (you see the inside
+  of the shell, not a solid cap). For a capped cross-section you'd need CSG or
+  stencil-buffer capping, which is not implemented.
