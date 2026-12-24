@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://sentinel-stl-viewer.pages.dev/</loc>
+    <lastmod>2026-12-23</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://sentinel-stl-viewer.pages.dev/assets/og-image.png</image:loc>
+      <image:title>Sentinel STL Viewer — Free Online 3D STL File Viewer</image:title>
+      <image:caption>Free browser-based 3D STL file viewer and mesh inspector hosted as a public utility by Sentinel.</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://sentinel-stl-viewer.pages.dev/assets/sentinel-shield-512.png</image:loc>
+      <image:title>Sentinel Shield Logo</image:title>
+    </image:image>
+  </url>
+</urlset>

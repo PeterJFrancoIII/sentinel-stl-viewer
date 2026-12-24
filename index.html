@@ -3,8 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%234f8cff'/%3E%3Cpath d='M8 3l4 2.5v5L8 13l-4-2.5v-5z' fill='none' stroke='white' stroke-width='1.2'/%3E%3C/svg%3E">
-<title>STL Viewer</title>
+<title>Sentinel STL Viewer — Free Online 3D STL File Viewer &amp; Mesh Inspector | Hosted by Sentinel</title>
+<meta name="description" content="Free online 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Open binary and ASCII .stl files instantly in your browser with WebGL — orbit, zoom, wireframe, matcap, point cloud, XYZ cross-section clipping, and PNG export. 100% private client-side processing with zero uploads.">
+<meta name="keywords" content="STL viewer, free STL viewer, online STL viewer, 3D STL viewer, STL file viewer, open STL file online, view STL in browser, 3D print viewer, 3D printing STL inspector, CAD mesh viewer, binary STL viewer, ASCII STL viewer, WebGL STL viewer, Three.js STL viewer, stereolithography viewer, STL wireframe viewer, STL cross section viewer, STL clipping plane, STL slicer preview, STL matcap viewer, STL point cloud viewer, private STL viewer, offline STL viewer, browser 3D model viewer, CAD viewer online, 3D mesh inspector, Thingiverse STL viewer, Printables STL viewer, Fusion 360 STL viewer, Blender STL viewer, SolidWorks STL viewer, OpenSCAD STL viewer, Sentinel STL viewer, Sentinel public utility, Sentinel Defense Technologies">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta name="author" content="Sentinel">
+<meta name="application-name" content="Sentinel STL Viewer">
+<meta name="theme-color" content="#16181d">
+<link rel="canonical" href="https://sentinel-stl-viewer.pages.dev/">
+
+<!-- Sentinel Shield Icons & Web App Manifest -->
+<link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="./assets/favicon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+<link rel="manifest" href="./manifest.webmanifest">
+
+<!-- Open Graph / Social Discovery -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sentinel STL Viewer">
+<meta property="og:title" content="Sentinel STL Viewer — Free Online 3D STL File Viewer">
+<meta property="og:description" content="Inspect 3D printing and CAD .stl files instantly in your browser. Binary &amp; ASCII STL, wireframe, matcap, XYZ cross-section slicing, and PNG export. Free public utility hosted by Sentinel — zero file uploads.">
+<meta property="og:url" content="https://sentinel-stl-viewer.pages.dev/">
+<meta property="og:image" content="https://sentinel-stl-viewer.pages.dev/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Sentinel STL Viewer with the Sentinel Shield Logo — Free Public Utility Hosted by Sentinel">
+
+<!-- Twitter / X Card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Sentinel STL Viewer — Free Online 3D STL File Viewer">
+<meta name="twitter:description" content="Free browser-based 3D STL file viewer &amp; mesh inspector hosted by Sentinel. 100% client-side WebGL with zero uploads.">
+<meta name="twitter:image" content="https://sentinel-stl-viewer.pages.dev/assets/og-image.png">
+<meta name="twitter:image:alt" content="Sentinel STL Viewer — Free Public Utility Hosted by Sentinel">
 <style>
   :root {
     --bg: #16181d;
@@ -60,14 +90,99 @@
   }
   #toast.show { opacity: 1; }
   kbd { background: #2a2e37; border-radius: 3px; padding: 1px 5px; font-family: inherit; }
+
+  /* Sentinel branding */
+  .brand-header {
+    display: flex; align-items: center; gap: 10px;
+    padding-bottom: 12px; margin-bottom: 12px;
+    border-bottom: 1px solid var(--panel-border);
+  }
+  .brand-logo {
+    width: 38px; height: 38px; flex: 0 0 38px; object-fit: contain;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+  }
+  .brand-titles { min-width: 0; }
+  .brand-titles h1 { font-size: 16px; line-height: 1.2; margin: 0; letter-spacing: .01em; }
+  .brand-sub {
+    font-size: 11px; color: var(--text-dim); margin-top: 2px;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .brand-pill {
+    display: inline-block; padding: 1px 6px; border-radius: 999px;
+    background: rgba(79, 140, 255, 0.16); color: #8ab4ff;
+    border: 1px solid rgba(79, 140, 255, 0.35);
+    font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  }
+  #viewportBadge {
+    position: absolute; top: 14px; left: 14px; z-index: 10;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 11px 6px 8px; border-radius: 8px;
+    background: rgba(22, 24, 29, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    pointer-events: none; user-select: none;
+  }
+  #viewportBadge img { width: 22px; height: 22px; object-fit: contain; }
+  #viewportBadge .vb-name { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--text); }
+  #viewportBadge .vb-tag { font-size: 10px; color: var(--text-dim); letter-spacing: .03em; }
+
+  #aboutUtility {
+    margin-top: 18px; padding-top: 12px;
+    border-top: 1px solid var(--panel-border);
+    color: var(--text-dim); font-size: 12px; line-height: 1.55;
+  }
+  #aboutUtility summary {
+    cursor: pointer; color: var(--text); font-weight: 600;
+    font-size: 12px; letter-spacing: .02em; list-style: none;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  #aboutUtility summary::-webkit-details-marker { display: none; }
+  #aboutUtility summary::after { content: "▸"; color: var(--text-dim); transition: transform .15s; }
+  #aboutUtility[open] summary::after { transform: rotate(90deg); }
+  #aboutUtility p { margin: 8px 0; }
+  #aboutUtility ul { margin: 6px 0 8px 16px; padding: 0; }
+  #aboutUtility li { margin: 3px 0; }
+  #aboutUtility a { color: #8ab4ff; text-decoration: none; }
+  #aboutUtility a:hover { text-decoration: underline; }
+  .utility-footer {
+    margin-top: 14px; padding-top: 10px;
+    border-top: 1px solid var(--panel-border);
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px; color: var(--text-dim);
+  }
+  .utility-footer img { width: 18px; height: 18px; object-fit: contain; }
+  .utility-footer a { color: #8ab4ff; text-decoration: none; }
+  .utility-footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 720px) {
+    #viewport { inset: 0 0 44% 0; }
+    #panel { top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 44%; border-left: 0; border-top: 1px solid var(--panel-border); }
+  }
 </style>
 </head>
 <body>
-<div id="viewport"></div>
-<div id="toast"></div>
+<main id="viewport" aria-label="3D STL Model Viewport">
+  <div id="viewportBadge" aria-hidden="true">
+    <img src="./assets/sentinel-shield.png" alt="">
+    <div>
+      <div class="vb-name">SENTINEL</div>
+      <div class="vb-tag">Public Utility · 3D STL Viewer</div>
+    </div>
+  </div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
 
-<div id="panel">
-  <h1>STL Viewer</h1>
+<aside id="panel" aria-label="STL Viewer Controls">
+  <header class="brand-header">
+    <img class="brand-logo" src="./assets/sentinel-shield.png" alt="Sentinel Shield Logo" width="38" height="38">
+    <div class="brand-titles">
+      <h1>Sentinel STL Viewer</h1>
+      <div class="brand-sub">
+        <span class="brand-pill">Public Utility</span>
+        <span>Hosted by Sentinel</span>
+      </div>
+    </div>
+  </header>
 
   <div id="dropzone">
     <b>Drop an .STL file here</b><br>or click to browse
@@ -162,7 +277,30 @@
     <b>Fit:</b> <kbd>F</kbd> &nbsp; <b>Reset:</b> <kbd>R</kbd><br>
     <b>Wireframe:</b> <kbd>W</kbd> &nbsp; <b>Auto-rotate:</b> <kbd>Space</kbd>
   </div>
-</div>
+
+  <details id="aboutUtility">
+    <summary>About this Public Utility &amp; FAQ</summary>
+    <p>
+      <strong>Sentinel STL Viewer</strong> is a free, open-access online 3D STL file viewer and CAD mesh inspector hosted as a public utility by <strong>Sentinel</strong>.
+    </p>
+    <p>
+      Every file you open is parsed and rendered <strong>100% locally in your web browser</strong> using WebGL. Your 3D models never leave your device — no uploads, no accounts, no paywalls, and no software to install.
+    </p>
+    <ul>
+      <li><strong>Formats:</strong> Binary and ASCII <code>.stl</code> (stereolithography) files from Fusion 360, SolidWorks, Blender, FreeCAD, OpenSCAD, Tinkercad, Thingiverse, and Printables.</li>
+      <li><strong>Inspection tools:</strong> Solid, Matcap, Wireframe, and Point Cloud shading, feature-edge highlighting, ground grid, and XYZ cross-section clipping planes to inspect walls, holes, and internal geometry.</li>
+      <li><strong>Export:</strong> One-click high-resolution PNG screenshot capture of any angle or section cut.</li>
+    </ul>
+    <p>
+      Source code: <a href="https://github.com/PeterJFrancoIII/sentinel-stl-viewer" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+    </p>
+  </details>
+
+  <footer class="utility-footer">
+    <img src="./assets/sentinel-shield.png" alt="Sentinel Shield" width="18" height="18">
+    <span>Public utility hosted by <a href="https://sentineldefensetechnologies.co.za" target="_blank" rel="noopener noreferrer">Sentinel</a> · 100% Client-Side</span>
+  </footer>
+</aside>
 
 <script type="module">
 import * as THREE from './lib/three.module.min.js';
@@ -587,6 +725,94 @@ renderer.setAnimationLoop(() => {
   controls.update();
   renderer.render(scene, camera);
 });
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": "https://sentinel-stl-viewer.pages.dev/#app",
+      "name": "Sentinel STL Viewer",
+      "alternateName": [
+        "Free Online STL Viewer",
+        "Sentinel 3D STL File Viewer",
+        "Browser STL Mesh Inspector"
+      ],
+      "url": "https://sentinel-stl-viewer.pages.dev/",
+      "description": "Free, private, browser-based 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Supports binary and ASCII STL files, wireframe, matcap, point cloud, XYZ cross-section clipping planes, standard CAD views, and PNG screenshot export with 100% client-side WebGL rendering.",
+      "applicationCategory": "DesignApplication",
+      "applicationSubCategory": "3D CAD & STL Mesh Viewer",
+      "operatingSystem": "Any (Web Browser — Windows, macOS, Linux, iOS, Android)",
+      "browserRequirements": "Requires a modern browser with WebGL support",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "image": "https://sentinel-stl-viewer.pages.dev/assets/og-image.png",
+      "screenshot": "https://sentinel-stl-viewer.pages.dev/assets/og-image.png",
+      "featureList": [
+        "Binary and ASCII STL file parsing in-browser",
+        "100% client-side WebGL rendering with zero file uploads",
+        "Solid, Matcap, Wireframe, and Point Cloud shading modes",
+        "Interactive X, Y, and Z cross-section clipping planes",
+        "Feature-edge highlight overlay and ground scale grid",
+        "Standard CAD camera presets (Front, Back, Left, Right, Top, Bottom, Isometric)",
+        "One-click PNG screenshot export",
+        "Triangle count and original-unit bounding-box dimensions",
+        "Works offline with vendored Three.js"
+      ],
+      "publisher": {
+        "@id": "https://sentinel-stl-viewer.pages.dev/#organization"
+      }
+    },
+    {
+      "@type": "Organization",
+      "@id": "https://sentinel-stl-viewer.pages.dev/#organization",
+      "name": "Sentinel",
+      "alternateName": "Sentinel Defense Technologies",
+      "url": "https://sentineldefensetechnologies.co.za",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://sentinel-stl-viewer.pages.dev/assets/sentinel-shield-512.png",
+        "width": 512,
+        "height": 512
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://sentinel-stl-viewer.pages.dev/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "How do I open and view an STL file online for free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Drag and drop any binary or ASCII .stl file onto the Sentinel STL Viewer window, or click 'Open STL file' to browse your computer. The 3D model renders immediately in your browser with no download or account required."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Are my STL files uploaded to a server?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Sentinel STL Viewer runs 100% locally in your browser using JavaScript and WebGL. Your CAD and 3D printing files never leave your computer."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I inspect the inside of an STL model or view wireframe mode?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Enable Clipping planes in the Section panel to slice along the X, Y, or Z axes and inspect walls and internal cavities, or press W (or select Wireframe, Matcap, or Points) to switch shading modes."
+          }
+        }
+      ]
+    }
+  ]
+}
 </script>
 </body>
 </html>

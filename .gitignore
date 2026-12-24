@@ -13,6 +13,9 @@ dev/*.log
 *.bundle
 *.zip
 
+# Cloudflare Pages staging output
+dist/
+
 # Editor / OS noise
 .vscode/
 .idea/

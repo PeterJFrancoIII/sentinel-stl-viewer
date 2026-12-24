@@ -1,7 +1,12 @@
-# STL Viewer
+# Sentinel STL Viewer
 
-A single-page 3D viewer for STL files. No build step, no dependencies to install —
-three.js is vendored in `lib/`, so it works fully offline.
+A free, public-utility 3D STL file viewer hosted by **Sentinel**. Open binary or
+ASCII `.stl` models directly in your browser with zero uploads, no build step,
+and no dependencies to install — three.js is vendored in `lib/`, so it works
+fully offline.
+
+- **Live Web App (Cloudflare Pages):** <https://sentinel-stl-viewer.pages.dev/>
+- **Source Repository:** <https://github.com/PeterJFrancoIII/sentinel-stl-viewer>
 
 See **[PURPOSE.md](PURPOSE.md)** for what the program is for and why it is
 designed the way it is.
@@ -41,10 +46,20 @@ any active section cut) and downloads it as a PNG.
 
 ## Deploying
 
-The site root is this directory, excluding `dev/`. Upload `index.html` and the
-`lib/` folder to any static host — GitHub Pages, Netlify, Cloudflare Pages, S3,
-nginx, or a file share. There is no server-side code to configure, because every
-calculation runs in the visitor's browser.
+The site root is this directory, excluding `dev/`. Upload `index.html`, `lib/`,
+`assets/`, `robots.txt`, `sitemap.xml`, `manifest.webmanifest`, and `_headers`
+to Cloudflare Pages or any static host (GitHub Pages, Netlify, S3, nginx). There
+is no server-side code to configure, because every calculation runs in the
+visitor's browser.
+
+To deploy to Cloudflare Pages via Wrangler:
+
+```bash
+rm -rf dist && mkdir -p dist
+cp index.html robots.txt sitemap.xml manifest.webmanifest _headers dist/
+cp -R lib assets dist/
+npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --branch main
+```
 
 ## Files
 
