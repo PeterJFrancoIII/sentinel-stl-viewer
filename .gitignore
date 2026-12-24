@@ -3,9 +3,15 @@ dev/.edge-test-profile/
 dev/.shots/
 dev/*.log
 
-# Test fixtures copied into the site root at runtime and cleaned up after
-.tetra.stl
-test_cube.stl
+# Test fixtures copied into the SITE ROOT at runtime and cleaned up after.
+# Leading slashes anchor these to the root only, so dev/test_cube.stl
+# (the tracked sample model) is not ignored by mistake.
+/.tetra.stl
+/test_cube.stl
+
+# Redistribution artefacts, if someone builds them inside the repo.
+*.bundle
+*.zip
 
 # Editor / OS noise
 .vscode/
