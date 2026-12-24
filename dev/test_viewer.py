@@ -232,8 +232,12 @@ async def run_tests(cdp, page_errors):
             break
     await asyncio.sleep(1.0)  # let the demo model finish loading
 
+    # The title is deployment-specific (the hosted build is branded
+    # "Sentinel STL Viewer ..."), so assert it mentions the app rather than
+    # pinning one exact string.
     title = await cdp.evaluate("document.title")
-    check("page loads with correct title", title == "STL Viewer", title)
+    check("page loads with correct title",
+          "stl viewer" in title.lower(), title)
 
     has_canvas = await cdp.evaluate("!!document.querySelector('#viewport canvas')")
     check("WebGL canvas is present", has_canvas)
