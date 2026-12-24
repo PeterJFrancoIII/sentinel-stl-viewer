@@ -85,6 +85,11 @@ Upload these to any static host — GitHub Pages, Netlify, Cloudflare Pages,
 S3, nginx, or a plain file share. No server configuration, no environment
 variables, no dependencies to install.
 
+Deploys to Cloudflare Pages are automated: `.github/workflows/deploy.yml`
+runs on every push to `main`, stages the same file list into `dist/`, and
+uploads it with Wrangler. It needs two repository secrets
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) and never deploys `dev/`.
+
 Because the page uses ES modules, it must be served over HTTP(S) rather than
 opened as a `file://` URL. Any static file server satisfies this.
 

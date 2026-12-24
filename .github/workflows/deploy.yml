@@ -1,0 +1,64 @@
+# Deploy to Cloudflare Pages on every push to main.
+#
+# Stages exactly the deployable static files (never dev/, .git/, or docs —
+# see GOVERNANCE.md Rule 4 and the handoff's deploy list), then uploads them
+# with Wrangler. Requires two repository secrets (set once, see cpp/README.md
+# and the handoff):
+#   CLOUDFLARE_API_TOKEN   — Cloudflare API token with Pages:Edit scope
+#   CLOUDFLARE_ACCOUNT_ID  — 01281ee8963a5e80fd55a2bed9a1dcec
+#
+# The Cloudflare Pages project "sentinel-stl-viewer" already exists; this
+# workflow never creates it and never passes --force.
+
+name: Deploy to Cloudflare Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+# Only one deploy at a time; a newer push supersedes an in-flight one.
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage deployable files into dist/
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          cp index.html robots.txt sitemap.xml manifest.webmanifest _headers dist/
+          cp -R lib assets dist/
+          # Fail loudly if a required file is missing (e.g. renamed in a refactor).
+          for f in index.html _headers robots.txt sitemap.xml manifest.webmanifest \
+                   lib/three.module.min.js lib/OrbitControls.js lib/STLLoader.js \
+                   assets/sentinel-shield.png; do
+            test -f "dist/$f" || { echo "::error::missing dist/$f"; exit 1; }
+          done
+          echo "staged:"
+          find dist -type f | sort
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --branch main
+
+      - name: Verify deployment
+        run: |
+          set -euo pipefail
+          sleep 10
+          code=$(curl -s -o /dev/null -w "%{http_code}" https://sentinel-stl-viewer.pages.dev/)
+          echo "live site HTTP status: $code"
+          test "$code" = "200"

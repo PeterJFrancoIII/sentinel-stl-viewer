@@ -81,3 +81,11 @@ A feature may be ported here only when:
 3. a test fixture exists in `dev/` (or `cpp/test/`) exercising it.
 
 Then: port → add the C++ harness case → run both suites → they must match.
+
+## Deployment automation
+
+The website itself is deployed by `.github/workflows/deploy.yml` on every push
+to `main` (stages `dist/`, uploads via Wrangler, verifies HTTP 200). This
+deploys the **dev version's** static site; the C++ WASM artefact, once built,
+would be added to that same `dist/` staging list. See `README.md` for the
+required repository secrets.

@@ -64,6 +64,23 @@ to Cloudflare Pages or any static host (GitHub Pages, Netlify, S3, nginx). There
 is no server-side code to configure, because every calculation runs in the
 visitor's browser.
 
+### Automatic deploys (GitHub Actions)
+
+Every push to `main` automatically stages `dist/` (the files above, excluding
+`dev/`) and deploys to Cloudflare Pages via `.github/workflows/deploy.yml`.
+This requires two repository secrets, set once:
+
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare API token with `Pages: Edit` permission |
+| `CLOUDFLARE_ACCOUNT_ID` | `01281ee8963a5e80fd55a2bed9a1dcec` |
+
+Set them with `gh secret set CLOUDFLARE_API_TOKEN` (or in the GitHub repo
+settings under *Secrets and variables → Actions*). The workflow also runs on
+manual dispatch (*Actions → Deploy to Cloudflare Pages → Run workflow*).
+
+### Manual deploy (Wrangler)
+
 To deploy to Cloudflare Pages via Wrangler:
 
 ```bash
