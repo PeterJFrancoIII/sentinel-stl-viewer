@@ -13,8 +13,9 @@ dev/*.log
 *.bundle
 *.zip
 
-# Cloudflare Pages staging output
+# Cloudflare Pages staging output & local wrangler cache
 dist/
+.wrangler/
 
 # Editor / OS noise
 .vscode/
