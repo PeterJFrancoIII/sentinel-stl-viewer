@@ -16,6 +16,7 @@ cpp/build-wasm/
 *.obj
 *.exe
 *.wasm
+!lib/wasm/sentinel_stl.wasm
 *.js.mem
 *.wasm.map
 

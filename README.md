@@ -2,8 +2,8 @@
 
 A free, public-utility 3D STL file viewer hosted by **Sentinel**. Open binary or
 ASCII `.stl` models directly in your browser with zero uploads, no build step,
-and no dependencies to install — three.js is vendored in `lib/`, so it works
-fully offline. The static page includes canonical metadata, a sitemap, and
+and no dependencies to install — three.js and the optimized C++ WASM analyzer
+are vendored in `lib/`, so it works fully offline. The static page includes canonical metadata, a sitemap, and
 Schema.org application, organization, and FAQ data for search-engine discovery.
 
 - **Live Web App (Cloudflare Pages):** <https://sentinel-stl-viewer.pages.dev/>
@@ -38,6 +38,12 @@ picker, a feature-edge overlay, a ground grid, and rotate/zoom speed sliders.
 Models are auto-centred and scaled to a fixed view size; the reported dimensions
 are always in the file's own units, and "Copy dimensions" puts them on your
 clipboard in one click.
+
+**Background C++ inspection:** opened and dropped STL files are parsed, checked,
+and measured by the production C++ analyzer running as optimized WebAssembly in
+a dedicated worker. The interface stays responsive during large-file inspection;
+no file is uploaded. The built-in demo and older browsers without worker support
+use the development JavaScript path.
 
 **Mesh health:** every model is checked for the defects a slicer cares about —
 watertightness, holes (boundary edges), non-manifold edges, duplicate triangles,
@@ -119,7 +125,10 @@ npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --br
 | `index.html` | The viewer (UI + all application code). **Deployed.** |
 | `lib/three.module.min.js` | Vendored three.js r160. **Deployed.** |
 | `lib/OrbitControls.js` | Camera controls, patched to import the local bundle. **Deployed.** |
-| `lib/STLLoader.js` | STL loader (auto-detects binary and ASCII). **Deployed.** |
+| `lib/STLLoader.js` | Development JavaScript STL loader. **Deployed as fallback.** |
+| `lib/stl-worker.js` | Dedicated worker for production C++ STL inspection. **Deployed.** |
+| `lib/wasm/` | Optimized Emscripten glue and C++ WebAssembly analyzer. **Deployed.** |
+| `cpp/build_wasm.py` | Reproducible pinned-Emscripten production build. Dev/build only. |
 | `PURPOSE.md` | What the program is for and its design rationale. |
 | `GOVERNANCE.md` | The two-version (dev / production) model and promotion rules. |
 | `cpp/` | Production version: C++ mesh analysis, WASM build, parity tests. |
@@ -150,7 +159,8 @@ the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
 `localStorage` preference persistence, print metrics and winding validation,
 interactive measurement with real pointer drag/click checks, viewport resizing,
 and absence of console errors. It also checks verified related-project links and
-JSON report content/downloads. The current suite contains 80 checks. It requires
+JSON report content/downloads, and the production C++ worker path. The current
+suite contains 82 checks. It requires
 the site to be served on port 8000, plus Edge and the
 `websockets` Python package. It starts its own browser instance, so it will not
 disturb an already-open window; screenshots of each run are written to
@@ -168,9 +178,9 @@ than guessing from pixels. It is inert during normal use.
 
 ## Notes
 
-- Large meshes: rendering is a single draw call, so hundreds of thousands of
-  triangles are fine. Loading a very large file blocks the main thread briefly
-  while it parses; there is no worker or progressive loader.
+- Large meshes: STL parsing and mesh analysis run in a worker. Creating the
+  Three.js geometry and feature edges still takes time on the main thread;
+  rendering remains a single draw call. There is no progressive loader.
 - Faces are shaded `DoubleSide` and normals are recomputed from the geometry, so
   STLs with missing or inconsistent face winding still display correctly.
 - Not supported: multiple objects per file as separate nodes (multi-solid ASCII

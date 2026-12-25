@@ -43,6 +43,7 @@ jobs:
           # Fail loudly if a required file is missing (e.g. renamed in a refactor).
           for f in index.html _headers robots.txt sitemap.xml manifest.webmanifest \
                    lib/three.module.min.js lib/OrbitControls.js lib/STLLoader.js \
+                   lib/stl-worker.js lib/wasm/sentinel_stl.js lib/wasm/sentinel_stl.wasm \
                    assets/sentinel-shield.png; do
             test -f "dist/$f" || { echo "::error::missing dist/$f"; exit 1; }
           done

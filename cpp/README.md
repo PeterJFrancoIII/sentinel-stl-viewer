@@ -75,9 +75,14 @@ with [Emscripten](https://emscripten.org) so the same analysis runs in the
 browser without a backend (Rule 4 — the user's machine does all computation).
 
 ```sh
-emcmake cmake -S cpp -B cpp/build-wasm
-cmake --build cpp/build-wasm
+# On the Mjolnir development machine, the pinned SDK lives outside the repo.
+python cpp/build_wasm.py
 ```
+
+`build_wasm.py` uses Emscripten SDK 4.0.0 at `D:/Local_LLMs/emsdk` by default;
+set the `EMSDK` environment variable to use another activated location. It builds
+`-O3` output into `lib/wasm/`. Those two artifacts are committed so GitHub Actions
+can deploy the same optimized production build without installing a toolchain.
 
 The resulting `.wasm` + JS glue is loaded by the site in place of (or
 alongside) the JavaScript analyzer. Emscripten is a **build-time** dependency
@@ -97,11 +102,11 @@ Then: port → add the C++ harness case → run both suites → they must match.
 
 The website itself is deployed by `.github/workflows/deploy.yml` on every push
 to `main` (stages `dist/`, uploads via Wrangler, verifies HTTP 200). This
-currently deploys the **dev version's** static site. The C++ WASM artefact is
-not yet compiled or deployed; promoting that integration is a separate release.
-The production C++ sources and native parity harness are maintained now so the
-next WASM release can use the validated implementation without a second rewrite.
-See `README.md` for the required repository secrets.
+deploys the production static site. STL parsing, mesh health, print metrics, and
+inspection reports run through the optimized C++ WASM worker in `lib/wasm/`.
+The initial demo and legacy fallback retain the development JavaScript analyzer.
+The workflow verifies that the worker, glue, and WASM artifacts are staged before
+upload. See `README.md` for the required repository secrets.
 
 ## Search discovery and related projects
 

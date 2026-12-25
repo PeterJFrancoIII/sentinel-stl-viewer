@@ -62,10 +62,10 @@ visitor's browser:
 
 | Task | Where it runs |
 | --- | --- |
-| Reading the STL file | Browser `FileReader` |
-| Parsing binary/ASCII STL | Browser (JavaScript, `STLLoader.js`) |
-| Mesh health analysis | Browser (JavaScript, `analyzeMesh()`) |
-| Print metrics and winding validation | Browser (JavaScript, `calculateMetrics()`) |
+| Reading the STL file | Browser `FileReader` or `fetch()` |
+| Parsing binary/ASCII STL | Production: optimized C++ in WASM inside `stl-worker.js` |
+| Mesh health analysis | Production: optimized C++ in WASM inside `stl-worker.js` |
+| Print metrics and winding validation | Production: optimized C++ in WASM inside `stl-worker.js` |
 | Distance measurement | Browser (three.js `Raycaster`) |
 | Geometry processing (centring, scaling, normals) | Browser (three.js, on the GPU/CPU) |
 | Rendering and camera math | Browser (WebGL) |
@@ -81,8 +81,12 @@ visitor's browser:
   regardless of user count, because the server never processes a model.
 - **Portability** — it runs on any machine with a modern browser. Heavy models
   are limited only by the user's own hardware, not by a server tier.
-- **Offline capable** — three.js is vendored in `lib/`, so once the files are
-  present the viewer needs no network access at all.
+- **Offline capable** — three.js and the C++ WASM analyzer are vendored in
+  `lib/`, so once the files are present the viewer needs no network access at all.
+- **Responsive large models** — STL parsing and mesh inspection run in a dedicated
+  worker, keeping the UI thread available while the model is analyzed. The
+  development browser analyzer remains as a legacy fallback and for the demo;
+  production STL loads use the optimized C++ implementation.
 
 ## Deployment
 
@@ -97,7 +101,11 @@ manifest.webmanifest   PWA manifest and STL file handler
 lib/
   three.module.min.js   vendored three.js r160
   OrbitControls.js      camera controls (patched to import the local bundle)
-  STLLoader.js          STL loader (auto-detects binary and ASCII)
+  STLLoader.js          STL loader (development fallback and demo support)
+  stl-worker.js         dedicated background inspection worker
+  wasm/
+    sentinel_stl.js     optimized Emscripten glue for the C++ analyzer
+    sentinel_stl.wasm   compiled production C++ analyzer
 ```
 
 Upload these to any static host — GitHub Pages, Netlify, Cloudflare Pages,
@@ -160,10 +168,10 @@ then ported to C++ with a matching parity test.
 
 ## Known limitations
 
-- **Large files** — parsing runs on the main thread, so a very large STL blocks
-  the UI briefly while it loads. There is no worker or progressive loader.
+- **Large files** — STL parsing and analysis run in a worker, but creating the
+  Three.js geometry and feature edges still takes time on the main thread.
   Rendering itself is a single draw call, so hundreds of thousands of triangles
-  are fine.
+  are fine. There is no progressive loader or file-size limit.
 - **Section cuts are hollow** — clipping shows the inside of the shell, not a
   capped solid face. Capping would require CSG or stencil-buffer techniques.
 - **Two-sided shading** — faces render `DoubleSide` with recomputed normals so

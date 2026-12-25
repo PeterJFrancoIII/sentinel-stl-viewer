@@ -76,9 +76,12 @@ README.md             usage and deployment
 4. **Port** — reimplement in `cpp/src/`; add the C++ test harness case using
    the same fixture and expected verdict.
 5. **Parity check** — run both suites; verdicts must match exactly.
-6. **Release** — build `cpp/` to WASM, deploy to the website. The dev version
-   keeps evolving; the production version is frozen at the last promoted
-   commit until the next release.
+6. **Release** — build `cpp/` to optimized WASM, commit the artifacts under
+   `lib/wasm/`, and deploy the production static site. Heavy computation must
+   use the C++ production path; the JavaScript analyzer is retained only for
+   the initial demo and legacy-browser fallback. The dev version keeps evolving;
+   the production version is frozen at the last promoted commit until the next
+   release.
 
 ## What is *not* governed
 

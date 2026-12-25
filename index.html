@@ -497,25 +497,90 @@ function updateColor() {
 let lastModel = null; // { name, size: Vector3 } of the loaded model, in its own units
 let lastReport = null;
 
+let nextLoadId = 0;
+let activeLoadId = 0;
+let stlWorker = null;
+let inspectionEngine = 'javascript-demo';
+const pendingLoads = new Map();
+
 function loadSTL(buffer, name) {
-  let geo;
-  try {
-    geo = loader.parse(buffer);
-  } catch (err) {
-    showToast('Could not parse STL: ' + err.message);
+  if (!buffer || !buffer.byteLength) { showToast('The selected STL file is empty'); return; }
+  if (typeof Worker === 'undefined') {
+    // Older browsers retain the proven JavaScript fallback.
+    loadSTLJavaScript(buffer, name);
     return;
   }
-  // Analyse the mesh as it arrived, before any display transforms.
+
+  const id = ++nextLoadId;
+  activeLoadId = id;
+  showToast('Inspecting ' + name + '…');
+  if (!stlWorker) {
+    stlWorker = new Worker(new URL('./lib/stl-worker.js', import.meta.url), { type: 'module' });
+    stlWorker.onmessage = (event) => {
+      const { id: resultId, report, metrics, positions, normals, hasNormals, error } = event.data;
+      const pending = pendingLoads.get(resultId);
+      if (!pending) return;
+      pendingLoads.delete(resultId);
+      if (resultId !== activeLoadId) return;
+      if (error) {
+        inspectionEngine = 'javascript-fallback';
+        loadSTLJavaScript(pending.buffer, pending.name);
+        showToast('Could not parse STL in background: ' + error);
+        return;
+      }
+      inspectionEngine = 'cpp-wasm-worker';
+      receiveSTL(report, metrics, positions, normals, hasNormals);
+      showToast('Loaded ' + report.model.name + ' locally');
+    };
+    stlWorker.onerror = (event) => {
+      event.preventDefault();
+      const failed = [...pendingLoads.entries()];
+      pendingLoads.clear();
+      stlWorker.terminate();
+      stlWorker = null;
+      const latest = failed.find(([id]) => id === activeLoadId);
+      if (latest) {
+        inspectionEngine = 'javascript-fallback';
+        loadSTLJavaScript(latest[1].buffer, latest[1].name);
+        showToast('Background inspection unavailable; using JavaScript fallback');
+      }
+    };
+  }
+  pendingLoads.set(id, { name, buffer });
+  // Transfer one copied buffer; the UI no longer needs a second copy of the bytes.
+  const transferred = buffer.slice(0);
+  stlWorker.postMessage({ id, name, buffer: transferred }, [transferred]);
+}
+
+function loadSTLJavaScript(buffer, name) {
+  inspectionEngine = 'javascript-fallback';
+  let geo;
+  try { geo = loader.parse(buffer); }
+  catch (err) { showToast('Could not parse STL: ' + err.message); return; }
   const health = analyzeMesh(geo);
   const metrics = calculateMetrics(geo, health);
-  const box = geoBoundingBox(geo.attributes.position);
   const size = new THREE.Vector3();
-  box.getSize(size);
+  geoBoundingBox(geo.attributes.position).getSize(size);
   lastReport = null;
   loadGeometry(geo, name);
   renderHealth(health);
   renderMetrics(metrics);
   lastReport = makeInspectionReport(name, size, health, metrics);
+}
+
+function receiveSTL(report, metrics, positions, normals, hasNormals) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  if (hasNormals) geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  const health = {
+    triangles: report.triangles,
+    ...report.meshHealth,
+  };
+  lastReport = null;
+  loadGeometry(geo, report.model.name);
+  renderHealth(health);
+  renderMetrics(metrics);
+  lastReport = report;
 }
 
 function makeInspectionReport(name, size, health, metrics) {
@@ -1231,6 +1296,8 @@ window.__viewer = {
   get measurement() { return measurement; },
   get measureToggle() { return measureToggle; },
   get modelScale() { return modelScale; },
+  get loadState() { return { activeLoadId, pending: [...pendingLoads.keys()], worker: !!stlWorker, engine: inspectionEngine }; },
+  loadBuffer(buffer, name) { loadSTL(buffer, name); },
   // Test helper: pick the visible surface at normalized device coordinates.
   pickMeasurement(ndcX, ndcY) {
     pointer.set(ndcX, ndcY);

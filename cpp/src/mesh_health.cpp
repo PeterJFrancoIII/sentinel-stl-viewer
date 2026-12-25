@@ -19,6 +19,8 @@
 namespace sentinel {
 namespace {
 
+std::string json_string(const std::string& value);
+
 // A quantised vertex key. Grid scale is relative to the model's own extent,
 // exactly like the JS version (q = 1e5 / maxDim).
 struct VertexKey {
@@ -31,13 +33,13 @@ struct VertexKey {
 struct VertexKeyHash {
     std::size_t operator()(const VertexKey& k) const {
         // FNV-1a over the three coordinates; cheap and well-distributed.
-        std::size_t h = 1469598103934665603ull;
+        std::size_t h = static_cast<std::size_t>(1469598103934665603ull);
         auto mix = [&h](int64_t v) {
             unsigned char bytes[8];
             std::memcpy(bytes, &v, 8);
             for (unsigned char b : bytes) {
                 h ^= b;
-                h *= 1099511628211ull;
+                h *= static_cast<std::size_t>(1099511628211ull);
             }
         };
         mix(k.x); mix(k.y); mix(k.z);
@@ -229,6 +231,28 @@ int compare_keys(const VertexKey& u, const VertexKey& v) {
 
 } // namespace
 
+bool parse_stl_bytes(const void* data, size_t size, std::vector<Triangle>& out,
+                     std::string& error) {
+    if (!data || size == 0) {
+        error = "empty STL file";
+        return false;
+    }
+    const std::string bytes(static_cast<const char*>(data), size);
+    out.clear();
+    if (looks_ascii(bytes)) {
+        if (!parse_ascii(bytes, out)) {
+            error = "no triangles found in STL";
+            return false;
+        }
+        return true;
+    }
+    if (!parse_binary(bytes, out)) {
+        error = "malformed binary STL";
+        return false;
+    }
+    return true;
+}
+
 bool load_stl(const std::string& path, std::vector<Triangle>& out,
               std::string& error) {
     std::ifstream file(path, std::ios::binary);
@@ -239,20 +263,8 @@ bool load_stl(const std::string& path, std::vector<Triangle>& out,
     std::ostringstream ss;
     ss << file.rdbuf();
     const std::string data = ss.str();
-    if (data.empty()) {
-        error = "empty file " + path;
-        return false;
-    }
-    out.clear();
-    if (looks_ascii(data)) {
-        if (!parse_ascii(data, out)) {
-            error = "no triangles found in " + path;
-            return false;
-        }
-        return true;
-    }
-    if (!parse_binary(data, out)) {
-        error = "malformed binary STL " + path;
+    if (!parse_stl_bytes(data.data(), data.size(), out, error)) {
+        error += " in " + path;
         return false;
     }
     return true;
@@ -381,6 +393,8 @@ MeshMetrics calculate_metrics(const std::vector<Triangle>& triangles,
     }
     result.reliable = health.watertight && health.duplicate_triangles == 0 && consistent;
     result.volume = std::abs(signed_volume);
+    result.reason = result.reliable ? ""
+        : "Print metrics require a watertight, consistently wound mesh without duplicate triangles.";
     return result;
 }
 
@@ -409,13 +423,18 @@ std::string to_json(const MeshHealth& h) {
     return os.str();
 }
 
-std::string to_json(const MeshMetrics& m) {
+std::string metrics_json(const MeshMetrics& m) {
     std::ostringstream os;
     os << std::setprecision(17)
        << "{\"reliable\":" << (m.reliable ? "true" : "false")
        << ",\"volume\":" << m.volume
-       << ",\"surfaceArea\":" << m.surface_area << "}";
+       << ",\"surfaceArea\":" << m.surface_area
+       << ",\"units\":\"model units\",\"reason\":" << json_string(m.reason) << "}";
     return os.str();
+}
+
+std::string to_json(const MeshMetrics& m) {
+    return metrics_json(m);
 }
 
 namespace {
@@ -445,6 +464,20 @@ std::string json_string(const std::string& value) {
 }
 
 } // namespace
+
+MeshBuffers make_mesh_buffers(const std::vector<Triangle>& triangles) {
+    MeshBuffers buffers;
+    buffers.positions.reserve(triangles.size() * 9);
+    buffers.normals.reserve(triangles.size() * 9);
+    for (const Triangle& t : triangles) {
+        buffers.positions.insert(buffers.positions.end(),
+            {t.ax, t.ay, t.az, t.bx, t.by, t.bz, t.cx, t.cy, t.cz});
+        buffers.normals.insert(buffers.normals.end(),
+            {t.nx, t.ny, t.nz, t.nx, t.ny, t.nz, t.nx, t.ny, t.nz});
+        buffers.has_normals = buffers.has_normals || t.has_normal;
+    }
+    return buffers;
+}
 
 InspectionReport make_inspection_report(const std::string& model_name,
                                         const std::vector<Triangle>& triangles,

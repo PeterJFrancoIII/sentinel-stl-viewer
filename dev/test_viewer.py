@@ -297,6 +297,26 @@ async def run_tests(cdp, page_errors):
           and demo_report.get("printMetrics", {}).get("surfaceArea") == 60000,
           str(demo_report))
 
+    worker_probe = await cdp.evaluate("""
+        (async () => {
+          const response = await fetch('/dev/test_cube.stl');
+          const buffer = await response.arrayBuffer();
+          const worker = new Worker('./lib/stl-worker.js', { type: 'module' });
+          const result = await new Promise((resolve) => {
+            worker.onmessage = (event) => resolve(event.data);
+            worker.onerror = (event) => resolve({ error: event.message });
+            worker.postMessage({ id: 1, name: 'probe.stl', buffer }, [buffer]);
+          });
+          worker.terminate();
+          return { error: result.error || null,
+                   triangles: result.report?.triangles || null,
+                   vertices: result.positions?.length || 0 };
+        })()
+    """, await_promise=True)
+    check("C++ WASM worker parses STL in the background",
+          worker_probe and worker_probe.get("triangles") == 12
+          and worker_probe.get("vertices") == 108, str(worker_probe))
+
     # Capture the real browser download through the DevTools protocol.
     download_dir = os.path.join(HERE, ".shots", "downloads")
     os.makedirs(download_dir, exist_ok=True)
@@ -716,6 +736,10 @@ async def run_tests(cdp, page_errors):
     check("tetrahedron size reported in model units", "10" in stats2,
           stats2.strip()[:80])
     check("tetrahedron renders", (await lit_pixel_count()) > 0)
+    engine_state = await cdp.eval_js("() => __viewer.loadState")
+    check("production file loads use C++ WASM worker",
+          engine_state["engine"] == "cpp-wasm-worker" and not engine_state["pending"],
+          str(engine_state))
 
     shot2 = await cdp.screenshot(os.path.join(shot_dir, "02-tetra.png"))
     check("tetrahedron screenshot captured", os.path.getsize(shot2) > 5000)
@@ -868,6 +892,8 @@ async def run_tests(cdp, page_errors):
     check("broken cube print metrics are marked unreliable",
           isinstance(broken_metrics, dict) and broken_metrics.get("reliable") is False
           and math.isclose(broken_metrics.get("volume", 0), expected_broken_metrics["volume"], abs_tol=1e-6)
+          and broken_metrics.get("units") == "model units"
+          and bool(broken_metrics.get("reason"))
           and "unavailable" in (await cdp.evaluate("document.getElementById('metrics').textContent")).lower(),
           str(broken_metrics))
 

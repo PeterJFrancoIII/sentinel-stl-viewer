@@ -9,6 +9,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,6 +47,14 @@ struct MeshMetrics {
     bool reliable = false;
     double volume = 0.0;
     double surface_area = 0.0;
+    std::string reason;
+};
+
+// Render-ready, non-indexed geometry in the STL's original coordinates.
+struct MeshBuffers {
+    std::vector<float> positions;
+    std::vector<float> normals;
+    bool has_normals = false;
 };
 
 // The local JSON export mirrors makeInspectionReport() in the dev version.
@@ -57,6 +66,10 @@ struct InspectionReport {
     MeshHealth health;
     MeshMetrics metrics;
 };
+
+// Parse STL bytes in memory (binary or ASCII, auto-detected).
+bool parse_stl_bytes(const void* data, size_t size, std::vector<Triangle>& out,
+                     std::string& error);
 
 // Parse an STL file (binary or ASCII, auto-detected). Returns false and
 // leaves `error` set on I/O or format problems.
@@ -77,8 +90,14 @@ MeshMetrics inspect_metrics(const std::string& path, std::string& error);
 
 // Serialise health and metrics reports for parity comparison against the
 // Python reference (dev/reference_health.py).
+// Raw metrics used by the viewer test/state hook. Public JSON reports expose
+// null values when print metrics are unreliable.
+std::string metrics_json(const MeshMetrics& m);
+
 std::string to_json(const MeshHealth& h);
 std::string to_json(const MeshMetrics& m);
+
+MeshBuffers make_mesh_buffers(const std::vector<Triangle>& triangles);
 
 InspectionReport make_inspection_report(const std::string& model_name,
                                         const std::vector<Triangle>& triangles,
