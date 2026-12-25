@@ -68,7 +68,7 @@ jobs:
           test "$code" = "200"
           cache=$(curl -sSI https://sentinel-stl-viewer.pages.dev/lib/wasm/sentinel_stl.wasm | tr -d '\r' | grep -i '^Cache-Control:')
           echo "$cache"
-          echo "$cache" | grep -Fx 'Cache-Control: public, max-age=0, must-revalidate'
+          echo "$cache" | tr 'A-Z' 'a-z' | grep -Fx 'cache-control: public, max-age=0, must-revalidate'
           code=$(curl -s -o /dev/null -w "%{http_code}" https://sentinel-stl-viewer.pages.dev/lib/wasm/sentinel_stl.wasm)
           echo "WASM HTTP status: $code"
           test "$code" = "200"
