@@ -472,8 +472,20 @@ function materialMode() { return document.getElementById('materialMode').value; 
 
 let materials = null;
 
+function updateEdgeVisibility() {
+  if (edgeLines) edgeLines.visible = edgesToggle.checked && materialMode() !== 'points';
+}
+
+function ensureEdgeLines() {
+  if (edgeLines || !geometry || !edgesToggle.checked) return;
+  const edges = new THREE.EdgesGeometry(geometry, 25);
+  edgeLines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0b0d10 }));
+  scene.add(edgeLines);
+}
+
 function applyMaterial() {
   if (!mesh) return;
+  requestRender();
   const mode = materialMode();
   const isPoints = mode === 'points';
 
@@ -481,9 +493,7 @@ function applyMaterial() {
   mesh.visible = !isPoints;
   if (pointCloud) pointCloud.visible = isPoints;
   if (!isPoints) mesh.material = materials[mode];
-  if (edgeLines) {
-    edgeLines.visible = document.getElementById('edgesToggle').checked && !isPoints;
-  }
+  updateEdgeVisibility();
 }
 
 function updateColor() {
@@ -492,6 +502,7 @@ function updateColor() {
   for (const key of ['solid', 'matcap', 'wireframe', 'points']) {
     materials[key].color.copy(color);
   }
+  requestRender();
 }
 
 let lastModel = null; // { name, size: Vector3 } of the loaded model, in its own units
@@ -859,11 +870,9 @@ function loadGeometry(geo, name) {
   scene.add(mesh);
   scene.add(pointCloud);
 
-  // Feature-edge overlay (off by default)
-  const edges = new THREE.EdgesGeometry(geometry, 25);
-  edgeLines = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0b0d10 }));
-  edgeLines.visible = false;
-  scene.add(edgeLines);
+  // Build the costly edge overlay only when its existing toggle is enabled.
+  ensureEdgeLines();
+  updateEdgeVisibility();
 
   applyMaterial();
   fitToScreen();
@@ -994,8 +1003,8 @@ const materialModeSel = document.getElementById('materialMode');
 const viewPreset = document.getElementById('viewPreset');
 
 colorPicker.addEventListener('input', () => { updateColor(); savePrefs(); });
-edgesToggle.addEventListener('change', () => { applyMaterial(); savePrefs(); });
-gridToggle.addEventListener('change', () => { grid.visible = gridToggle.checked; savePrefs(); });
+edgesToggle.addEventListener('change', () => { ensureEdgeLines(); applyMaterial(); savePrefs(); requestRender(); });
+gridToggle.addEventListener('change', () => { grid.visible = gridToggle.checked; savePrefs(); requestRender(); });
 rotateToggle.addEventListener('change', () => { controls.autoRotate = rotateToggle.checked; savePrefs(); });
 rotateSpeed.addEventListener('input', () => { controls.autoRotateSpeed = parseFloat(rotateSpeed.value); });
 zoomSpeed.addEventListener('input', () => { controls.zoomSpeed = parseFloat(zoomSpeed.value); });
@@ -1038,6 +1047,7 @@ const clipY = document.getElementById('clipY');
 const clipZ = document.getElementById('clipZ');
 
 function updateClipping() {
+  requestRender();
   if (!clipToggle.checked) {
     // Reset all planes to "far away" so nothing is clipped
     clipPlanes[0].constant = 1e6;
@@ -1097,6 +1107,7 @@ function clearMeasurement() {
     measurePoints.material.dispose();
     measurePoints = null;
   }
+  requestRender();
   updateMeasureResult();
 }
 
@@ -1131,6 +1142,7 @@ function updateMeasurementOverlay() {
     new THREE.PointsMaterial({ color: 0xffc857, size: 7, sizeAttenuation: false, depthTest: false }));
   measurePoints.renderOrder = 11;
   scene.add(measurePoints);
+  requestRender();
 }
 
 function pickMeasurementPoint(event) {
@@ -1144,6 +1156,7 @@ function pickMeasurementPoint(event) {
   if (measurement.length === 2) measurement = [];
   measurement.push(hits[0].point.clone());
   updateMeasurementOverlay();
+  requestRender();
   updateMeasureResult();
 }
 
@@ -1162,7 +1175,7 @@ measureToggle.addEventListener('change', () => {
   clearMeasurement();
   renderer.domElement.style.cursor = measureToggle.checked ? 'crosshair' : '';
 });
-clearMeasureBtn.addEventListener('click', clearMeasurement);
+clearMeasureBtn.addEventListener('click', () => { clearMeasurement(); requestRender(); });
 updateMeasureResult();
 
 // ---------- Preferences (localStorage) ----------
@@ -1256,11 +1269,15 @@ function nudgeOrbit(azimuth, polar) {
 }
 
 // ---------- Resize + render loop ----------
+let renderRequested = true;
+function requestRender() { renderRequested = true; }
+
 function resize() {
   const w = viewport.clientWidth, h = viewport.clientHeight;
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  requestRender();
 }
 new ResizeObserver(resize).observe(viewport);
 resize();
@@ -1292,6 +1309,8 @@ window.__viewer = {
   get mesh() { return mesh; },
   get pointCloud() { return pointCloud; },
   get edgeLines() { return edgeLines; },
+  get renderRequested() { return renderRequested; },
+  get renderFrame() { return renderer.info.render.frame; },
   get geometry() { return geometry; },
   get materials() { return materials; },
   get grid() { return grid; },
@@ -1319,6 +1338,9 @@ window.__viewer = {
   },
 };
 
+controls.addEventListener('change', requestRender);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) requestRender(); });
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
@@ -1329,8 +1351,11 @@ renderer.setAnimationLoop(() => {
     controls.target.lerpVectors(tween.fromTarget, tween.toTarget, k);
     if (tween.t >= 1) tween = null;
   }
-  controls.update();
-  renderer.render(scene, camera);
+  const changed = controls.update();
+  if (changed || tween || controls.autoRotate || renderRequested) {
+    renderer.render(scene, camera);
+    renderRequested = false;
+  }
 });
 </script>
 <script type="application/ld+json">

@@ -95,29 +95,30 @@ float length(const std::array<float, 3>& a) {
     return std::sqrt(dot(a, a));
 }
 
-bool looks_ascii(const std::string& data) {
+bool looks_ascii(const unsigned char* data, size_t size) {
     // Binary STLs start with an 80-byte header that may say "solid", so the
     // ASCII check looks for the facet/vertex keywords in the first block.
     // A binary STL's triangle count (bytes 80-83) must also be consistent
     // with the file size, or the file is not a well-formed binary STL.
-    const size_t n = std::min<size_t>(data.size(), 512);
-    std::string head(data, 0, n);
-    std::transform(head.begin(), head.end(), head.begin(),
-                   [](unsigned char c) { return static_cast<char>(
-                       std::tolower(c)); });
+    const size_t n = std::min<size_t>(size, 512);
+    std::string head;
+    head.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+      head.push_back(static_cast<char>(std::tolower(data[i])));
+    }
+
     if (head.find("facet") == std::string::npos
         || head.find("vertex") == std::string::npos) {
         return false;
     }
-    if (data.size() >= 84) {
-        const unsigned char* p =
-            reinterpret_cast<const unsigned char*>(data.data());
+    if (size >= 84) {
+        const unsigned char* p = data;
         const uint64_t count = static_cast<uint64_t>(p[80])
                              | (static_cast<uint64_t>(p[81]) << 8)
                              | (static_cast<uint64_t>(p[82]) << 16)
                              | (static_cast<uint64_t>(p[83]) << 24);
         // A plausible binary STL holds exactly 84 + 50*count bytes.
-        if (data.size() == 84 + count * 50) return false;
+        if (size == 84 + count * 50) return false;
     }
     return true;
 }
@@ -157,10 +158,9 @@ bool parse_ascii(const std::string& data, std::vector<Triangle>& out) {
     return !out.empty();
 }
 
-bool parse_binary(const std::string& data, std::vector<Triangle>& out) {
-    if (data.size() < 84) return false;
-    const unsigned char* p =
-        reinterpret_cast<const unsigned char*>(data.data());
+bool parse_binary(const unsigned char* data, size_t size, std::vector<Triangle>& out) {
+    if (size < 84) return false;
+    const unsigned char* p = data;
     auto u32 = [&](size_t off) {
         return static_cast<uint32_t>(p[off])
              | (static_cast<uint32_t>(p[off + 1]) << 8)
@@ -173,7 +173,9 @@ bool parse_binary(const std::string& data, std::vector<Triangle>& out) {
         return f;
     };
     const uint64_t count = u32(80);
-    if (data.size() < 84 + count * 50) return false;
+    // Check the count before allocating so malformed headers cannot exhaust
+    // memory. Exact-size files remain accepted, including standard STL files.
+    if (count > (size - 84) / 50) return false;
     out.resize(count);
     for (uint64_t i = 0; i < count; ++i) {
         const size_t off = 84 + i * 50;
@@ -237,16 +239,18 @@ bool parse_stl_bytes(const void* data, size_t size, std::vector<Triangle>& out,
         error = "empty STL file";
         return false;
     }
-    const std::string bytes(static_cast<const char*>(data), size);
+    const auto* bytes = static_cast<const unsigned char*>(data);
     out.clear();
-    if (looks_ascii(bytes)) {
-        if (!parse_ascii(bytes, out)) {
+    if (looks_ascii(bytes, size)) {
+        // Only ASCII input needs a string for the stream-based parser.
+        const std::string text(reinterpret_cast<const char*>(bytes), size);
+        if (!parse_ascii(text, out)) {
             error = "no triangles found in STL";
             return false;
         }
         return true;
     }
-    if (!parse_binary(bytes, out)) {
+    if (!parse_binary(bytes, size, out)) {
         error = "malformed binary STL";
         return false;
     }

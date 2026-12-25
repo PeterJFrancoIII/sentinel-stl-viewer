@@ -1,4 +1,4 @@
-const CACHE = 'sentinel-stl-viewer-v1';
+const CACHE = 'sentinel-stl-viewer-v2';
 const APP = [
   './', './index.html', './manifest.webmanifest', './robots.txt', './sitemap.xml',
   './lib/three.module.min.js', './lib/OrbitControls.js', './lib/STLLoader.js',
@@ -8,7 +8,15 @@ const APP = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // Reload bypasses an old immutable HTTP response when the worker changes.
+    await Promise.all(APP.map(async (path) => {
+      const response = await fetch(path, { cache: 'reload' });
+      if (!response.ok) throw new Error('Could not cache ' + path);
+      await cache.put(path, response);
+    }));
+  })());
   self.skipWaiting();
 });
 

@@ -24,7 +24,10 @@ C++ for compilation to WebAssembly and deployment to the website.
   values are serialized as null with the reliability reason retained.
 
 It parses both binary and ASCII STL (auto-detected) with no external
-dependencies — standard C++17 only.
+dependencies — standard C++17 only. Binary parsing reads directly from the
+caller's byte buffer, avoiding a full-file copy; ASCII retains the stream parser.
+The binary parser checks its triangle count against the supplied byte length
+before allocating.
 
 ## Building and testing (native)
 
@@ -33,7 +36,8 @@ and metrics match the shared expected values in `test/expected_verdicts.h`,
 which mirror `dev/reference_health.py`. The healthy, defective, open flipped,
 and watertight-but-inconsistently-wound fixtures all exercise the same rules as
 the browser suite. Each fixture also checks the complete JSON inspection-report
-schema; the current suite contains 12 checks.
+schema; two additional raw-buffer checks cover empty and truncated binary inputs.
+The current suite contains 14 checks.
 
 With CMake:
 
@@ -107,6 +111,16 @@ inspection reports run through the optimized C++ WASM worker in `lib/wasm/`.
 The initial demo and legacy fallback retain the development JavaScript analyzer.
 The workflow verifies that the worker, glue, and WASM artifacts are staged before
 upload. See `README.md` for the required repository secrets.
+
+## Performance verification
+
+The browser test suite checks lazy feature-edge creation and on-demand rendering.
+For a larger local benchmark, `python dev/.edge-test-profile/optimization_benchmark.py`
+generates a synthetic 320,000-triangle binary STL in memory and reports three
+end-to-end load times and standalone edge-extraction timings. It uses headless
+Edge and starts its own HTTP server; it is a development probe, not a production
+dependency. Timing varies by machine and browser, so compare repeated runs on the
+same host rather than treating a single result as a fixed target.
 
 ## Search discovery and related projects
 

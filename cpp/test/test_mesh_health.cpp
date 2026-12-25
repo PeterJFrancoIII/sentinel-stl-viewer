@@ -119,6 +119,22 @@ int main(int argc, char** argv) {
         check(report_label.c_str(), report_ok, report_json);
     }
 
+    // The raw-buffer parser must reject empty and truncated binary inputs
+    // without reading past the supplied buffer or allocating a huge triangle
+    // vector from an unchecked header count.
+    std::string parse_error;
+    std::vector<sentinel::Triangle> parsed;
+    const bool empty_rejected = !sentinel::parse_stl_bytes(nullptr, 0, parsed, parse_error)
+                             && parsed.empty() && !parse_error.empty();
+    check("empty raw buffer is rejected safely", empty_rejected, parse_error);
+
+    std::vector<unsigned char> truncated(84, 0);
+    truncated[80] = 1;
+    const bool truncated_rejected = !sentinel::parse_stl_bytes(
+        truncated.data(), truncated.size(), parsed, parse_error);
+    check("truncated binary STL is rejected safely", truncated_rejected && parsed.empty(),
+          parse_error);
+
     std::cout << "\n" << g_pass << " passed, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

@@ -43,12 +43,22 @@ clipboard in one click.
 application, including the vendored Three.js and C++ WASM analyzer. Subsequent
 visits work without a network connection; opened STL files are still never
 uploaded or stored. HTML updates are fetched from the network when available.
+The cache version is bumped with application releases, and worker/WASM assets
+are revalidated so returning visitors receive the current optimized build.
 
 **Background C++ inspection:** opened and dropped STL files are parsed, checked,
 and measured by the production C++ analyzer running as optimized WebAssembly in
 a dedicated worker. The interface stays responsive during large-file inspection;
-no file is uploaded. The built-in demo and older browsers without worker support
-use the development JavaScript path.
+no file is uploaded. Binary STL parsing reads directly from the worker's input
+buffer, avoiding a full-file copy; ASCII parsing and the JavaScript fallback are
+unchanged. The built-in demo and older browsers without worker support use the
+development JavaScript path.
+
+**Efficient rendering:** feature edges are extracted only when the existing
+edge-highlight option is enabled, and the viewer redraws only when the camera,
+model, display settings, or overlays change. Auto-rotate and camera transitions
+continue to animate normally. STL files and inspection results are never sent to
+a backend.
 
 **Mesh health:** every model is checked for the defects a slicer cares about —
 watertightness, holes (boundary edges), non-manifold edges, duplicate triangles,
@@ -167,7 +177,8 @@ the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
 interactive measurement with real pointer drag/click checks, viewport resizing,
 and absence of console errors. It also checks verified related-project links,
 JSON report content/downloads, the production C++ worker path, and a complete
-reload with the browser network disabled. The current suite contains 85 checks.
+reload with the browser network disabled. Lazy edge creation and on-demand
+rendering have dedicated regression checks. The current suite contains 89 checks.
 It requires
 the site to be served on port 8000, plus Edge and the
 `websockets` Python package. It starts its own browser instance, so it will not
@@ -177,7 +188,8 @@ disturb an already-open window; screenshots of each run are written to
 **C++ parity** — `python ../cpp/run_cpp_tests.py` builds the production C++
 analyzer with MSVC and asserts it reaches the same verdicts and JSON report
 schema as the dev version on the shared fixtures (GOVERNANCE.md Rule 3). The
-current suite contains 12 checks. See `cpp/README.md`.
+current suite contains 14 checks, including empty and truncated raw-buffer
+inputs. See `cpp/README.md`.
 
 The viewer exposes a small `window.__viewer` hook (camera, controls, mesh,
 materials, clip planes, latest health/metrics, model/report state, and

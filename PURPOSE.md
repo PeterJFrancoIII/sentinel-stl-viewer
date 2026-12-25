@@ -71,6 +71,7 @@ visitor's browser:
 | Print metrics and winding validation | Production: optimized C++ in WASM inside `stl-worker.js` |
 | Distance measurement | Browser (three.js `Raycaster`) |
 | Geometry processing (centring, scaling, normals) | Browser (three.js, on the GPU/CPU) |
+| Feature-edge extraction | Browser, lazily when edge highlight is enabled |
 | Rendering and camera math | Browser (WebGL) |
 | Section clipping | Browser (WebGL clipping planes) |
 | PNG export | Browser (canvas → PNG, downloaded locally) |
@@ -80,6 +81,10 @@ visitor's browser:
 
 **Consequences of this design:**
 
+- **Efficient local work** — rendering occurs only when the view changes, and
+  optional edge geometry is built only when requested. The production C++
+  binary parser operates directly on the input buffer, reducing memory copying
+  while keeping all computation on the user's computer.
 - **Privacy** — the model never leaves the user's machine. Nothing is uploaded.
 - **Cost & scale** — hosting is a few static files; traffic cost is negligible
   regardless of user count, because the server never processes a model.

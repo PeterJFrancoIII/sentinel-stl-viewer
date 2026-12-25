@@ -270,6 +270,18 @@ async def run_tests(cdp, page_errors):
         " return !!(c.getContext('webgl2') || c.getContext('webgl')); })()"
     )
     check("canvas has a live WebGL context", webgl_ok)
+    check("disabled edge overlay is created lazily",
+          await cdp.eval_js("() => __viewer.edgeLines === null"))
+    await asyncio.sleep(0.5)
+    idle_frames = await cdp.evaluate("""
+        (async () => {
+          const start = __viewer.renderFrame;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          return __viewer.renderFrame - start;
+        })()
+    """, await_promise=True)
+    check("idle viewer does not redraw continuously", idle_frames == 0,
+          f"{idle_frames} redundant frames")
 
     # The demo cube must be reported in the stats panel.
     stats = await cdp.evaluate("document.getElementById('stats').textContent")
@@ -510,6 +522,18 @@ async def run_tests(cdp, page_errors):
     await asyncio.sleep(0.4)
     n_edges = await lit_pixel_count()
     check("edge overlay renders", n_edges > 0, f"{n_edges} lit pixels")
+    check("enabled edge overlay is built on demand",
+          await cdp.eval_js("() => !!(__viewer.edgeLines && __viewer.edgeLines.geometry.attributes.position)"))
+    reused_edges = await cdp.evaluate("""
+        (() => {
+          const before = __viewer.edgeLines.geometry;
+          const toggle = document.getElementById('edgesToggle');
+          toggle.checked = false; toggle.dispatchEvent(new Event('change'));
+          toggle.checked = true; toggle.dispatchEvent(new Event('change'));
+          return __viewer.edgeLines.geometry === before;
+        })()
+    """)
+    check("edge overlay geometry is reused until the model changes", reused_edges)
     await cdp.evaluate("""
         (() => { const t = document.getElementById('edgesToggle');
                  t.checked = false; t.dispatchEvent(new Event('change')); })()
@@ -1076,7 +1100,7 @@ async def run_tests(cdp, page_errors):
             if (navigator.serviceWorker.controller) resolve();
             else navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
           });
-          const cache = await caches.open('sentinel-stl-viewer-v1');
+          const cache = await caches.open('sentinel-stl-viewer-v2');
           return { active: !!registration.active, controlled: !!navigator.serviceWorker.controller,
                    requests: (await cache.keys()).length };
         })()
