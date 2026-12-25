@@ -6,7 +6,8 @@ colour changes, edge overlay, grid/auto-rotate toggles, view presets, fit/reset,
 clipping planes, interactive measurement, print metrics, demo geometry
 correctness, loading an STL via the file picker (including the ?file= path),
 mesh-health reports, JSON inspection-report export, arrow-key nudges, the copy
-dimensions button, related-project links, and localStorage preference persistence.
+dimensions button, related-project links, localStorage preference persistence,
+and a complete offline reload.
 
 Usage:
   1. Ensure the server is running:  python -m http.server 8000
@@ -1061,7 +1062,53 @@ async def run_tests(cdp, page_errors):
     """)
 
     # ------------------------------------------------------------------
-    # 17. No console errors during the whole session
+    # 17. Offline reload of the complete cached application
+    # ------------------------------------------------------------------
+    await cdp.send("Page.navigate", url=BASE + "/index.html")
+    for _ in range(40):
+        await asyncio.sleep(0.25)
+        if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
+            break
+    offline_ready = await cdp.evaluate("""
+        (async () => {
+          const registration = await navigator.serviceWorker.ready;
+          await new Promise((resolve) => {
+            if (navigator.serviceWorker.controller) resolve();
+            else navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+          });
+          const cache = await caches.open('sentinel-stl-viewer-v1');
+          return { active: !!registration.active, controlled: !!navigator.serviceWorker.controller,
+                   requests: (await cache.keys()).length };
+        })()
+    """, await_promise=True)
+    check("service worker activates and controls the viewer",
+          offline_ready and offline_ready["active"] and offline_ready["controlled"],
+          str(offline_ready))
+    check("offline shell caches every required application artifact",
+          offline_ready and offline_ready["requests"] >= 17, str(offline_ready))
+
+    await cdp.send("Network.enable")
+    await cdp.send("Network.emulateNetworkConditions",
+                   offline=True, latency=0, downloadThroughput=0, uploadThroughput=0)
+    await cdp.send("Page.reload", ignoreCache=True)
+    for _ in range(80):
+        await asyncio.sleep(0.25)
+        if await cdp.evaluate("typeof window.__viewer !== 'undefined'"):
+            break
+    await asyncio.sleep(0.5)
+    offline = await cdp.eval_js("""() => ({
+        viewer: !!window.__viewer, controlled: !!navigator.serviceWorker.controller,
+        canvas: !!document.querySelector('#viewport canvas'),
+        triangles: window.__viewer?.lastReport?.triangles,
+    })""")
+    check("complete viewer reloads while offline",
+          offline and offline["viewer"] and offline["controlled"] and offline["canvas"]
+          and offline["triangles"] == 12, str(offline))
+    await cdp.send("Network.emulateNetworkConditions",
+                   offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+
+    # ------------------------------------------------------------------
+    # 18. No console errors during the whole session
     # ------------------------------------------------------------------
     # The browser auto-requests /favicon.ico, which this static server does not
     # serve; that 404 is environmental, not an application error.
@@ -1070,7 +1117,7 @@ async def run_tests(cdp, page_errors):
           len(real_errors) == 0, "; ".join(real_errors[:3]) or "clean")
 
     # ------------------------------------------------------------------
-    # 18. Tidy up test fixtures copied into the site root
+    # 19. Tidy up test fixtures copied into the site root
     # ------------------------------------------------------------------
     for fixture in (".tetra.stl", "test_cube.stl", "broken_cube.stl", "inconsistent_cube.stl"):
         path = os.path.join(SITE_ROOT, fixture)

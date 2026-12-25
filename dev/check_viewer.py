@@ -13,6 +13,7 @@ os.chdir(ROOT)
 
 html = open("index.html", encoding="utf-8").read()
 script = re.search(r'<script type="module">([\s\S]*?)</script>', html).group(1)
+worker = open("sw.js", encoding="utf-8").read()
 markup = html[: html.index("<script")]
 
 ok = True
@@ -59,6 +60,16 @@ if m:
     body = m.group(1)
     check("demo emits 6 quads", body.count("quad([") == 6,
           f"{body.count('quad([')} quads")
+
+# 7. offline shell must include every module and WASM artifact used at runtime
+required_offline = (
+    "index.html", "lib/three.module.min.js", "lib/OrbitControls.js",
+    "lib/STLLoader.js", "lib/stl-worker.js", "lib/wasm/sentinel_stl.js",
+    "lib/wasm/sentinel_stl.wasm",
+)
+check("service worker caches the complete app shell",
+      all(path in worker for path in required_offline))
+check("service worker registration is present", "serviceWorker.register" in script)
 
 print("\n" + ("ALL CHECKS PASSED" if ok else "SOME CHECKS FAILED"))
 sys.exit(0 if ok else 1)

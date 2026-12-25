@@ -39,6 +39,11 @@ Models are auto-centred and scaled to a fixed view size; the reported dimensions
 are always in the file's own units, and "Copy dimensions" puts them on your
 clipboard in one click.
 
+**Offline after the first visit:** a small service worker caches the complete
+application, including the vendored Three.js and C++ WASM analyzer. Subsequent
+visits work without a network connection; opened STL files are still never
+uploaded or stored. HTML updates are fetched from the network when available.
+
 **Background C++ inspection:** opened and dropped STL files are parsed, checked,
 and measured by the production C++ analyzer running as optimized WebAssembly in
 a dedicated worker. The interface stays responsive during large-file inspection;
@@ -86,8 +91,8 @@ destinations.
 
 ## Deploying
 
-The site root is this directory, excluding `dev/`. Upload `index.html`, `lib/`,
-`assets/`, `robots.txt`, `sitemap.xml`, `manifest.webmanifest`, and `_headers`
+The site root is this directory, excluding `dev/`. Upload `index.html`, `sw.js`,
+`lib/`, `assets/`, `robots.txt`, `sitemap.xml`, `manifest.webmanifest`, and `_headers`
 to Cloudflare Pages or any static host (GitHub Pages, Netlify, S3, nginx). There
 is no server-side code to configure, because every calculation runs in the
 visitor's browser.
@@ -113,7 +118,7 @@ To deploy to Cloudflare Pages via Wrangler:
 
 ```bash
 rm -rf dist && mkdir -p dist
-cp index.html robots.txt sitemap.xml manifest.webmanifest _headers dist/
+cp index.html sw.js robots.txt sitemap.xml manifest.webmanifest _headers dist/
 cp -R lib assets dist/
 npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --branch main
 ```
@@ -123,6 +128,7 @@ npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --br
 | Path | Purpose |
 | --- | --- |
 | `index.html` | The viewer (UI + all application code). **Deployed.** |
+| `sw.js` | Offline cache for the complete static application. **Deployed.** |
 | `lib/three.module.min.js` | Vendored three.js r160. **Deployed.** |
 | `lib/OrbitControls.js` | Camera controls, patched to import the local bundle. **Deployed.** |
 | `lib/STLLoader.js` | Development JavaScript STL loader. **Deployed as fallback.** |
@@ -143,11 +149,12 @@ npx -y wrangler@latest pages deploy dist --project-name sentinel-stl-viewer --br
 
 ## Checks
 
-Two levels of verification are available. Run both from inside `dev/`.
+Three levels of verification are available. Run them from inside `dev/`.
 
 **Static** — `python check_viewer.py` verifies that every `getElementById`
 target exists in the markup, that the script's brackets balance, that the
-vendored imports resolve, and that the demo geometry is well-formed.
+vendored imports resolve, that the demo geometry is well-formed, and that the
+service worker includes every required application artifact.
 
 **Functional** — `python test_viewer.py` drives a headless Microsoft Edge over
 the DevTools protocol against the live page and asserts on real behaviour:
@@ -158,9 +165,10 @@ loading a binary STL through the file picker, loading an ASCII STL via `?file=`,
 the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
 `localStorage` preference persistence, print metrics and winding validation,
 interactive measurement with real pointer drag/click checks, viewport resizing,
-and absence of console errors. It also checks verified related-project links and
-JSON report content/downloads, and the production C++ worker path. The current
-suite contains 82 checks. It requires
+and absence of console errors. It also checks verified related-project links,
+JSON report content/downloads, the production C++ worker path, and a complete
+reload with the browser network disabled. The current suite contains 85 checks.
+It requires
 the site to be served on port 8000, plus Edge and the
 `websockets` Python package. It starts its own browser instance, so it will not
 disturb an already-open window; screenshots of each run are written to

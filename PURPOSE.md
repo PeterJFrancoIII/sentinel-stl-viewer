@@ -50,6 +50,9 @@ points on its surface?"* — without opening a full CAD package.
 - **Remembered preferences** — shading mode, colour, overlays, grid, rotation
   speed and clipping are stored in `localStorage` and restored on the next
   visit. Only UI state is persisted; models are never saved.
+- **Offline after the first visit** — a service worker caches the complete
+  static application. Subsequent visits load and inspect STL files without a
+  network connection; opened models are not stored by the offline cache.
 
 Models are auto-centred and scaled to a consistent view size, while reported
 dimensions always remain in the file's own units.
@@ -73,6 +76,7 @@ visitor's browser:
 | PNG export | Browser (canvas → PNG, downloaded locally) |
 | JSON inspection report | Browser (model analysis → JSON `Blob`, downloaded locally) |
 | Preference persistence | Browser `localStorage` |
+| Offline application cache | Browser Cache API via `sw.js` |
 
 **Consequences of this design:**
 
@@ -81,8 +85,10 @@ visitor's browser:
   regardless of user count, because the server never processes a model.
 - **Portability** — it runs on any machine with a modern browser. Heavy models
   are limited only by the user's own hardware, not by a server tier.
-- **Offline capable** — three.js and the C++ WASM analyzer are vendored in
-  `lib/`, so once the files are present the viewer needs no network access at all.
+- **Offline capable** — after one successful visit, a service worker caches the
+  HTML, vendored three.js, C++ WASM analyzer, and icons. The viewer then reloads
+  and inspects local files without network access; opened STL files are never
+  added to that cache. HTML uses network-first updates to receive new releases.
 - **Responsive large models** — STL parsing and mesh inspection run in a dedicated
   worker, keeping the UI thread available while the model is analyzed. The
   development browser analyzer remains as a legacy fallback and for the demo;
@@ -94,6 +100,7 @@ The site root is this directory's contents, minus the `dev/` folder:
 
 ```
 index.html             the viewer (UI + all application code)
+sw.js                  offline cache for the complete static application
 _headers               Cloudflare Pages security and caching headers
 robots.txt             search-crawler allow-all and sitemap pointer
 sitemap.xml            canonical sitemap and image discovery

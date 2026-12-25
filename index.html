@@ -935,6 +935,13 @@ function resetView() {
   fitToScreen(true);
 }
 
+// Keep the complete static app available after the first successful visit.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(new URL('./sw.js', import.meta.url)).catch(() => {});
+  });
+}
+
 // ---------- File loading ----------
 const fileInput = document.getElementById('fileInput');
 const dropzone = document.getElementById('dropzone');
@@ -1362,7 +1369,7 @@ renderer.setAnimationLoop(() => {
         "Standard CAD camera presets (Front, Back, Left, Right, Top, Bottom, Isometric)",
         "One-click PNG screenshot and local JSON inspection-report export",
         "Triangle count and original-unit bounding-box dimensions",
-        "Works offline with vendored Three.js"
+        "Works offline after the first visit, with vendored Three.js and C++ WASM"
       ],
       "publisher": {
         "@id": "https://sentinel-stl-viewer.pages.dev/#organization"
@@ -1405,7 +1412,7 @@ renderer.setAnimationLoop(() => {
           "name": "Are my STL files uploaded to a server?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Sentinel STL Viewer runs 100% locally in your browser using JavaScript and WebGL. Your CAD and 3D printing files never leave your computer."
+            "text": "No. Sentinel STL Viewer runs 100% locally in your browser using WebAssembly, JavaScript, and WebGL. Your CAD and 3D printing files never leave your computer. After the first visit, the complete application also works offline."
           }
         },
         {
