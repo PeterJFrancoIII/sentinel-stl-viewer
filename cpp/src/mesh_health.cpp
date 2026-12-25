@@ -418,4 +418,83 @@ std::string to_json(const MeshMetrics& m) {
     return os.str();
 }
 
+namespace {
+
+std::string json_string(const std::string& value) {
+    std::ostringstream os;
+    os << '"';
+    for (unsigned char c : value) {
+        switch (c) {
+            case '"': os << "\\\""; break;
+            case '\\': os << "\\\\"; break;
+            case '\b': os << "\\b"; break;
+            case '\f': os << "\\f"; break;
+            case '\n': os << "\\n"; break;
+            case '\r': os << "\\r"; break;
+            case '\t': os << "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    os << "\\u00" << std::hex << std::setw(2)
+                       << std::setfill('0') << static_cast<int>(c)
+                       << std::dec << std::setfill(' ');
+                } else os << static_cast<char>(c);
+        }
+    }
+    os << '"';
+    return os.str();
+}
+
+} // namespace
+
+InspectionReport make_inspection_report(const std::string& model_name,
+                                        const std::vector<Triangle>& triangles,
+                                        const MeshHealth& health,
+                                        const MeshMetrics& metrics) {
+    InspectionReport report;
+    report.model_name = model_name;
+    report.health = health;
+    report.metrics = metrics;
+    if (triangles.empty()) return report;
+
+    MeshBounds bounds;
+    for (const Triangle& t : triangles) include_triangle(bounds, t);
+    for (int i = 0; i < 3; ++i)
+        report.dimensions[i] = static_cast<double>(bounds.max[i] - bounds.min[i]);
+    return report;
+}
+
+std::string to_json(const InspectionReport& report) {
+    std::ostringstream os;
+    os << std::setprecision(17)
+       << "{\"format\":\"sentinel-stl-inspection-report\",\"version\":1"
+       << ",\"model\":{\"name\":" << json_string(report.model_name)
+       << ",\"units\":\"model units (STL does not store units)\"}"
+       << ",\"dimensions\":{\"x\":" << report.dimensions[0]
+       << ",\"y\":" << report.dimensions[1]
+       << ",\"z\":" << report.dimensions[2]
+       << ",\"units\":\"model units\"}"
+       << ",\"triangles\":" << report.health.triangles
+       << ",\"meshHealth\":{"
+       << "\"watertight\":" << (report.health.watertight ? "true" : "false")
+       << ",\"boundaryEdges\":" << report.health.boundary_edges
+       << ",\"nonManifoldEdges\":" << report.health.non_manifold_edges
+       << ",\"duplicateTriangles\":" << report.health.duplicate_triangles
+       << ",\"degenerateTriangles\":" << report.health.degenerate_triangles
+       << ",\"flippedTriangles\":" << report.health.flipped_triangles
+       << ",\"noNormals\":" << (report.health.no_normals ? "true" : "false") << "}"
+       << ",\"printMetrics\":{\"reliable\":"
+       << (report.metrics.reliable ? "true" : "false");
+    if (report.metrics.reliable) {
+        os << ",\"volume\":" << report.metrics.volume
+           << ",\"surfaceArea\":" << report.metrics.surface_area;
+    } else {
+        os << ",\"volume\":null,\"surfaceArea\":null";
+    }
+    os << ",\"units\":\"model units\",\"reason\":"
+       << json_string(report.metrics.reliable ? ""
+          : "Print metrics require a watertight, consistently wound mesh without duplicate triangles.")
+       << "}}";
+    return os.str();
+}
+
 } // namespace sentinel

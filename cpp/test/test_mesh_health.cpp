@@ -101,6 +101,22 @@ int main(int argc, char** argv) {
                              && close_enough(m.surface_area, exp->surface_area);
         const std::string metrics_label = base + ": print metrics match the shared reference";
         check(metrics_label.c_str(), metrics_ok, sentinel::to_json(m));
+
+        const sentinel::InspectionReport report = sentinel::make_inspection_report(
+            base, triangles, h, m);
+        const std::string report_json = sentinel::to_json(report);
+        const bool report_ok =
+            report_json.find("\"format\":\"sentinel-stl-inspection-report\"") != std::string::npos
+            && report_json.find("\"model\":{\"name\":") != std::string::npos
+            && report_json.find("\"dimensions\":{\"x\":20,\"y\":20,\"z\":") != std::string::npos
+            && report_json.find("\"triangles\":" + std::to_string(h.triangles)) != std::string::npos
+            && report_json.find("\"meshHealth\":{") != std::string::npos
+            && report_json.find("\"printMetrics\":{\"reliable\":") != std::string::npos
+            && (report_json.find("\"volume\":null,\"surfaceArea\":null") != std::string::npos
+                ? !m.reliable
+                : m.reliable);
+        const std::string report_label = base + ": JSON inspection report matches dev schema";
+        check(report_label.c_str(), report_ok, report_json);
     }
 
     std::cout << "\n" << g_pass << " passed, " << g_fail << " failed\n";

@@ -5,8 +5,8 @@ asserts on real behaviour: rendering, camera framing, all four shading modes,
 colour changes, edge overlay, grid/auto-rotate toggles, view presets, fit/reset,
 clipping planes, interactive measurement, print metrics, demo geometry
 correctness, loading an STL via the file picker (including the ?file= path),
-mesh-health reports, arrow-key nudges, the copy dimensions button, and
-localStorage preference persistence.
+mesh-health reports, JSON inspection-report export, arrow-key nudges, the copy
+dimensions button, related-project links, and localStorage preference persistence.
 
 Usage:
   1. Ensure the server is running:  python -m http.server 8000
@@ -275,6 +275,46 @@ async def run_tests(cdp, page_errors):
     check("demo model stats shown", "demo: cube" in stats, stats.strip()[:60])
     tri = await cdp.evaluate("document.getElementById('stats').textContent")
     check("demo triangle count is 12", "12" in tri)
+
+    related = await cdp.eval_js("""() => Array.from(
+        document.querySelectorAll('#sentinelProjects a'), a => a.href)""")
+    expected_projects = {
+        "https://sentineldefensetechnologies.co.za/",
+        "https://pool.sentineldefensetechnologies.co.za/",
+        "https://exchange.sentineldefensetechnologies.co.za/",
+        "https://github.com/PeterJFrancoIII/sentinel-stl-viewer",
+        "https://github.com/PeterJFrancoIII/Sentinel-Node-Wallet-XBT-BTCB2",
+    }
+    check("verified Sentinel project links are present",
+          isinstance(related, list) and expected_projects.issubset(set(related)),
+          str(related))
+
+    demo_report = await cdp.eval_js("() => __viewer.lastReport")
+    check("demo inspection report is available",
+          isinstance(demo_report, dict) and demo_report.get("model", {}).get("name") == "demo: cube"
+          and demo_report.get("dimensions", {}).get("x") == 100
+          and abs(demo_report.get("printMetrics", {}).get("volume", 0) - 1000000) < 1e-6
+          and demo_report.get("printMetrics", {}).get("surfaceArea") == 60000,
+          str(demo_report))
+
+    # Capture the real browser download through the DevTools protocol.
+    download_dir = os.path.join(HERE, ".shots", "downloads")
+    os.makedirs(download_dir, exist_ok=True)
+    await cdp.send("Browser.setDownloadBehavior", behavior="allow", downloadPath=download_dir, eventsEnabled=True)
+    await cdp.evaluate("document.getElementById('reportBtn').click()")
+    downloaded_report = None
+    for _ in range(30):
+        await asyncio.sleep(0.1)
+        files = [f for f in os.listdir(download_dir) if f.endswith(".json")]
+        if files:
+            with open(os.path.join(download_dir, files[0]), encoding="utf-8") as fh:
+                downloaded_report = json.load(fh)
+            break
+    check("inspection report downloads as valid local JSON",
+          downloaded_report == demo_report, str(downloaded_report)[:160])
+    for name in os.listdir(download_dir):
+        if name.endswith((".json", ".crdownload")):
+            os.remove(os.path.join(download_dir, name))
 
     # ------------------------------------------------------------------
     # 2. Rendering actually produces a non-empty frame
@@ -753,6 +793,25 @@ async def run_tests(cdp, page_errors):
           isinstance(h_broken, dict) and h_broken.get("triangles") == 13)
     check("broken cube flagged as NOT watertight",
           h_broken is not None and h_broken.get("watertight") is False)
+    broken_report = await cdp.eval_js("() => __viewer.lastReport")
+    expected_broken_report = {
+        "format": "sentinel-stl-inspection-report",
+        "version": 1,
+        "model": {"name": "broken_cube.stl", "units": "model units (STL does not store units)"},
+        "dimensions": {"x": 20.0, "y": 20.0, "z": 20.0, "units": "model units"},
+        "triangles": expected_broken["triangles"],
+        "meshHealth": {k: expected_broken[k] for k in (
+            "watertight", "boundaryEdges", "nonManifoldEdges", "duplicateTriangles",
+            "degenerateTriangles", "flippedTriangles", "noNormals")},
+        "printMetrics": {
+            "reliable": False, "volume": None, "surfaceArea": None,
+            "units": "model units",
+            "reason": "Print metrics require a watertight, consistently wound mesh without duplicate triangles.",
+        },
+    }
+    check("broken fixture JSON report matches the shared reference",
+          broken_report == expected_broken_report,
+          f"js={broken_report} expected={expected_broken_report}")
     bad_cls = await cdp.evaluate(
         "document.getElementById('healthSummary').className")
     check("broken health summary styled 'bad'", "bad" in bad_cls, bad_cls)

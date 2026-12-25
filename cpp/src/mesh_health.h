@@ -8,6 +8,7 @@
 // Emscripten for the hosted build; compiled natively by the parity harness.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -47,6 +48,16 @@ struct MeshMetrics {
     double surface_area = 0.0;
 };
 
+// The local JSON export mirrors makeInspectionReport() in the dev version.
+// Dimensions are in the STL's original units; print values are omitted by the
+// serializer when the metrics are unreliable.
+struct InspectionReport {
+    std::string model_name;
+    std::array<double, 3> dimensions = {0.0, 0.0, 0.0};
+    MeshHealth health;
+    MeshMetrics metrics;
+};
+
 // Parse an STL file (binary or ASCII, auto-detected). Returns false and
 // leaves `error` set on I/O or format problems.
 bool load_stl(const std::string& path, std::vector<Triangle>& out,
@@ -68,5 +79,11 @@ MeshMetrics inspect_metrics(const std::string& path, std::string& error);
 // Python reference (dev/reference_health.py).
 std::string to_json(const MeshHealth& h);
 std::string to_json(const MeshMetrics& m);
+
+InspectionReport make_inspection_report(const std::string& model_name,
+                                        const std::vector<Triangle>& triangles,
+                                        const MeshHealth& health,
+                                        const MeshMetrics& metrics);
+std::string to_json(const InspectionReport& report);
 
 } // namespace sentinel

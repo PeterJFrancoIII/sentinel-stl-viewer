@@ -4,8 +4,8 @@
 
 A browser-based 3D viewer for **STL files** (the standard mesh format used by
 3D printing and CAD). It lets a user open a model, inspect it from any angle in
-real time, and export a screenshot — with no software to install and no account
-required.
+real time, and export a screenshot or JSON inspection report — with no software
+to install and no account required.
 
 It exists to answer a few practical questions quickly: *"What does this STL
 look like?", "Is the mesh suitable for printing?", and "How far apart are two
@@ -40,7 +40,11 @@ points on its surface?"* — without opening a full CAD package.
   fit-to-screen and reset.
 - **Copy dimensions** — one click copies the model's bounding-box size (in the
   file's own units) to the clipboard.
-- **Export** — save the current viewport as a PNG.
+- **Export** — save the current viewport as a PNG or download a JSON inspection
+  report. The report includes the model name, original-unit dimensions and
+  triangle count, mesh-health findings, and print metrics. Defective meshes
+  include their reliability reason instead of presenting print values as
+  dependable. Reports are generated and downloaded locally with no upload.
 - **Keyboard shortcuts** — `F` fit, `R` reset, `W` wireframe, `Space` rotate,
   arrow keys for fine rotation nudges around the current target.
 - **Remembered preferences** — shading mode, colour, overlays, grid, rotation
@@ -67,6 +71,7 @@ visitor's browser:
 | Rendering and camera math | Browser (WebGL) |
 | Section clipping | Browser (WebGL clipping planes) |
 | PNG export | Browser (canvas → PNG, downloaded locally) |
+| JSON inspection report | Browser (model analysis → JSON `Blob`, downloaded locally) |
 | Preference persistence | Browser `localStorage` |
 
 **Consequences of this design:**
@@ -84,7 +89,11 @@ visitor's browser:
 The site root is this directory's contents, minus the `dev/` folder:
 
 ```
-index.html          the viewer (UI + all application code)
+index.html             the viewer (UI + all application code)
+_headers               Cloudflare Pages security and caching headers
+robots.txt             search-crawler allow-all and sitemap pointer
+sitemap.xml            canonical sitemap and image discovery
+manifest.webmanifest   PWA manifest and STL file handler
 lib/
   three.module.min.js   vendored three.js r160
   OrbitControls.js      camera controls (patched to import the local bundle)
@@ -121,7 +130,7 @@ The `dev/` folder holds everything that is *not* part of the deployed site:
 | File | Purpose |
 | --- | --- |
 | `check_viewer.py` | Static checks: DOM IDs resolve, brackets balance, imports resolve, demo geometry is well-formed. |
-| `test_viewer.py` | Full functional suite (76 checks) driving headless Edge over the DevTools protocol. |
+| `test_viewer.py` | Full functional suite driving headless Edge over the DevTools protocol. |
 | `reference_health.py` | Python mirror of the in-page mesh analyzer and metrics; source of expected verdicts, with `--json` and `--metrics-json` modes for the C++ parity harness. |
 | `make_test_stl.py` | Generates a sample watertight cube with self-checks. |
 | `make_broken_stl.py` | Generates `broken_cube.stl`: a cube with a hole, a duplicate and a degenerate triangle. |
@@ -138,8 +147,8 @@ python test_viewer.py    # functional suite (needs Edge + the websockets package
 
 The viewer exposes a small inert `window.__viewer` hook (camera, controls,
 mesh, materials, clip planes, the latest `lastHealth`/`lastMetrics` results,
-and measurement state) that the test suite reads to assert on exact state
-rather than guessing from pixels.
+measurement state, latest model, and latest inspection report) that the test
+suite reads to assert on exact state rather than guessing from pixels.
 
 ## Two-version model
 
@@ -164,9 +173,9 @@ then ported to C++ with a matching parity test.
   than becoming separately selectable objects.
 - **No automatic repair or unit metadata** — the health report and print
   metrics identify defects but do not repair them. STL files do not store units,
-  so measurements and metrics are labelled as model units rather than mm or m.
-  Measurement picks surface points; it does not create annotations or re-export
-  a dimensioned model.
+  so measurements, metrics, and JSON reports are labelled as model units rather
+  than mm or m. Measurement picks surface points; it does not create annotations
+  or re-export a dimensioned model.
 
 ## Licence / attribution
 

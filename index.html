@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sentinel STL Viewer — Free Online 3D STL File Viewer &amp; Mesh Inspector | Hosted by Sentinel</title>
-<meta name="description" content="Free online 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Open binary and ASCII .stl files instantly in your browser with WebGL — orbit, zoom, wireframe, matcap, point cloud, XYZ cross-section clipping, and PNG export. 100% private client-side processing with zero uploads.">
-<meta name="keywords" content="STL viewer, free STL viewer, online STL viewer, 3D STL viewer, STL file viewer, open STL file online, view STL in browser, 3D print viewer, 3D printing STL inspector, CAD mesh viewer, binary STL viewer, ASCII STL viewer, WebGL STL viewer, Three.js STL viewer, stereolithography viewer, STL wireframe viewer, STL cross section viewer, STL clipping plane, STL slicer preview, STL matcap viewer, STL point cloud viewer, private STL viewer, offline STL viewer, browser 3D model viewer, CAD viewer online, 3D mesh inspector, Thingiverse STL viewer, Printables STL viewer, Fusion 360 STL viewer, Blender STL viewer, SolidWorks STL viewer, OpenSCAD STL viewer, Sentinel STL viewer, Sentinel public utility, Sentinel Defense Technologies">
+<meta name="description" content="Free online 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Open binary and ASCII .stl files instantly in your browser with WebGL — orbit, zoom, wireframe, matcap, point cloud, XYZ cross-section clipping, PNG screenshots, and local JSON inspection reports. 100% private client-side processing with zero uploads.">
+<meta name="keywords" content="STL viewer, free STL viewer, online STL viewer, 3D STL viewer, STL file viewer, open STL file online, view STL in browser, 3D print viewer, 3D printing STL inspector, CAD mesh viewer, binary STL viewer, ASCII STL viewer, WebGL STL viewer, Three.js STL viewer, stereolithography viewer, STL wireframe viewer, STL cross section viewer, STL clipping plane, STL slicer preview, STL matcap viewer, STL point cloud viewer, private STL viewer, offline STL viewer, browser 3D model viewer, CAD viewer online, 3D mesh inspector, JSON inspection report, Thingiverse STL viewer, Printables STL viewer, Fusion 360 STL viewer, Blender STL viewer, SolidWorks STL viewer, OpenSCAD STL viewer, Sentinel STL viewer, Sentinel public utility, Sentinel Defense Technologies">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="author" content="Sentinel">
 <meta name="application-name" content="Sentinel STL Viewer">
@@ -22,7 +22,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sentinel STL Viewer">
 <meta property="og:title" content="Sentinel STL Viewer — Free Online 3D STL File Viewer">
-<meta property="og:description" content="Inspect 3D printing and CAD .stl files instantly in your browser. Binary &amp; ASCII STL, wireframe, matcap, XYZ cross-section slicing, and PNG export. Free public utility hosted by Sentinel — zero file uploads.">
+<meta property="og:description" content="Inspect 3D printing and CAD .stl files instantly in your browser. Binary &amp; ASCII STL, wireframe, matcap, XYZ cross-section slicing, PNG screenshots, and local JSON inspection reports. Free public utility hosted by Sentinel — zero file uploads.">
 <meta property="og:url" content="https://sentinel-stl-viewer.pages.dev/">
 <meta property="og:image" content="https://sentinel-stl-viewer.pages.dev/assets/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -170,6 +170,9 @@
   .utility-footer img { width: 18px; height: 18px; object-fit: contain; }
   .utility-footer a { color: #8ab4ff; text-decoration: none; }
   .utility-footer a:hover { text-decoration: underline; }
+  #sentinelProjects ul { list-style: none; margin: 6px 0; padding: 0; }
+  #sentinelProjects li { display: inline; margin: 0; }
+  #sentinelProjects li:not(:last-child)::after { content: " · "; color: var(--panel-border); }
 
   @media (max-width: 720px) {
     #viewport { inset: 0 0 44% 0; }
@@ -273,6 +276,7 @@
 
   <h2>Export</h2>
   <button class="secondary" id="shotBtn">Save screenshot (PNG)</button>
+  <button class="secondary" id="reportBtn" style="margin-top:6px">Save inspection report (JSON)</button>
 
   <h2>View</h2>
   <div class="row">
@@ -320,11 +324,19 @@
     <ul>
       <li><strong>Formats:</strong> Binary and ASCII <code>.stl</code> (stereolithography) files from Fusion 360, SolidWorks, Blender, FreeCAD, OpenSCAD, Tinkercad, Thingiverse, and Printables.</li>
       <li><strong>Inspection tools:</strong> Solid, Matcap, Wireframe, and Point Cloud shading, feature-edge highlighting, ground grid, XYZ cross-section clipping planes, interactive distance measurement, and print volume/area estimates for watertight meshes.</li>
-      <li><strong>Export:</strong> One-click high-resolution PNG screenshot capture of any angle or section cut.</li>
+      <li><strong>Export:</strong> One-click PNG screenshot capture and a local JSON inspection report with model dimensions, mesh health, and print metrics.</li>
     </ul>
-    <p>
-      Source code: <a href="https://github.com/PeterJFrancoIII/sentinel-stl-viewer" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
-    </p>
+    <nav id="sentinelProjects" aria-label="Related Sentinel projects">
+      <strong>Sentinel projects</strong>
+      <ul>
+        <li><a href="https://sentineldefensetechnologies.co.za/" target="_blank" rel="noopener noreferrer">Official site</a></li>
+        <li><a href="https://github.com/PeterJFrancoIII/sentinel-stl-viewer" target="_blank" rel="noopener noreferrer">STL Viewer</a></li>
+        <li><a href="https://pool.sentineldefensetechnologies.co.za/" target="_blank" rel="noopener noreferrer">Sentinel Pool</a></li>
+        <li><a href="https://exchange.sentineldefensetechnologies.co.za/" target="_blank" rel="noopener noreferrer" title="Simulated — no real funds">Sentinel Exchange (simulated)</a></li>
+        <li><a href="https://github.com/PeterJFrancoIII/Sentinel-Node-Wallet-XBT-BTCB2" target="_blank" rel="noopener noreferrer">Sentinel Wallet</a></li>
+      </ul>
+      <p>Source code: <a href="https://github.com/PeterJFrancoIII/sentinel-stl-viewer" target="_blank" rel="noopener noreferrer">GitHub Repository</a></p>
+    </nav>
   </details>
 
   <footer class="utility-footer">
@@ -483,6 +495,7 @@ function updateColor() {
 }
 
 let lastModel = null; // { name, size: Vector3 } of the loaded model, in its own units
+let lastReport = null;
 
 function loadSTL(buffer, name) {
   let geo;
@@ -495,9 +508,53 @@ function loadSTL(buffer, name) {
   // Analyse the mesh as it arrived, before any display transforms.
   const health = analyzeMesh(geo);
   const metrics = calculateMetrics(geo, health);
+  const box = geoBoundingBox(geo.attributes.position);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  lastReport = null;
   loadGeometry(geo, name);
   renderHealth(health);
   renderMetrics(metrics);
+  lastReport = makeInspectionReport(name, size, health, metrics);
+}
+
+function makeInspectionReport(name, size, health, metrics) {
+  return {
+    format: 'sentinel-stl-inspection-report',
+    version: 1,
+    model: { name, units: 'model units (STL does not store units)' },
+    dimensions: { x: size.x, y: size.y, z: size.z, units: 'model units' },
+    triangles: health.triangles,
+    meshHealth: {
+      watertight: health.watertight,
+      boundaryEdges: health.boundaryEdges,
+      nonManifoldEdges: health.nonManifoldEdges,
+      duplicateTriangles: health.duplicateTriangles,
+      degenerateTriangles: health.degenerateTriangles,
+      flippedTriangles: health.flippedTriangles,
+      noNormals: health.noNormals,
+    },
+    printMetrics: {
+      reliable: metrics.reliable,
+      volume: metrics.reliable ? metrics.volume : null,
+      surfaceArea: metrics.reliable ? metrics.surfaceArea : null,
+      units: 'model units',
+      reason: metrics.reason,
+    },
+  };
+}
+
+function exportInspectionReport() {
+  if (!lastReport) { showToast('Open a model to export its inspection report'); return; }
+  const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const base = lastReport.model.name.replace(/[^a-z0-9_.-]+/gi, '-').replace(/^-+|-+$/g, '') || 'model';
+  a.href = url;
+  a.download = `${base}-inspection.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  showToast('Inspection report saved locally');
 }
 
 // ---------- Mesh health analysis ----------
@@ -874,6 +931,7 @@ materialModeSel.addEventListener('change', () => { applyMaterial(); savePrefs();
 document.getElementById('fitBtn').addEventListener('click', () => fitToScreen());
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('shotBtn').addEventListener('click', takeScreenshot);
+document.getElementById('reportBtn').addEventListener('click', exportInspectionReport);
 document.getElementById('copyDimsBtn').addEventListener('click', copyDimensions);
 
 function copyDimensions() {
@@ -1147,9 +1205,13 @@ loadPrefs();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const health = analyzeMesh(geo);
   const metrics = calculateMetrics(geo, health);
+  const box = geoBoundingBox(geo.attributes.position);
+  const size = new THREE.Vector3();
+  box.getSize(size);
   loadGeometry(geo, 'demo: cube');
   renderHealth(health);
   renderMetrics(metrics);
+  lastReport = makeInspectionReport('demo: cube', size, health, metrics);
 })();
 
 // Test/automation hook: exposes viewer state for the functional test suite.
@@ -1164,6 +1226,8 @@ window.__viewer = {
   get clipPlanes() { return clipPlanes; },
   get lastHealth() { return lastHealth; },
   get lastMetrics() { return lastMetrics; },
+  get lastModel() { return lastModel; },
+  get lastReport() { return lastReport; },
   get measurement() { return measurement; },
   get measureToggle() { return measureToggle; },
   get modelScale() { return modelScale; },
@@ -1209,7 +1273,7 @@ renderer.setAnimationLoop(() => {
         "Browser STL Mesh Inspector"
       ],
       "url": "https://sentinel-stl-viewer.pages.dev/",
-      "description": "Free, private, browser-based 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Supports binary and ASCII STL files, wireframe, matcap, point cloud, XYZ cross-section clipping planes, standard CAD views, and PNG screenshot export with 100% client-side WebGL rendering.",
+      "description": "Free, private, browser-based 3D STL file viewer and CAD mesh inspector hosted as a public utility by Sentinel. Supports binary and ASCII STL files, wireframe, matcap, point cloud, XYZ cross-section clipping planes, standard CAD views, PNG screenshots, and local JSON inspection reports with 100% client-side rendering.",
       "applicationCategory": "DesignApplication",
       "applicationSubCategory": "3D CAD & STL Mesh Viewer",
       "operatingSystem": "Any (Web Browser — Windows, macOS, Linux, iOS, Android)",
@@ -1229,7 +1293,7 @@ renderer.setAnimationLoop(() => {
         "Interactive X, Y, and Z cross-section clipping planes",
         "Feature-edge highlight overlay and ground scale grid",
         "Standard CAD camera presets (Front, Back, Left, Right, Top, Bottom, Isometric)",
-        "One-click PNG screenshot export",
+        "One-click PNG screenshot and local JSON inspection-report export",
         "Triangle count and original-unit bounding-box dimensions",
         "Works offline with vendored Three.js"
       ],
@@ -1242,7 +1306,14 @@ renderer.setAnimationLoop(() => {
       "@id": "https://sentinel-stl-viewer.pages.dev/#organization",
       "name": "Sentinel",
       "alternateName": "Sentinel Defense Technologies",
-      "url": "https://sentineldefensetechnologies.co.za",
+      "url": "https://sentineldefensetechnologies.co.za/",
+      "sameAs": [
+        "https://github.com/PeterJFrancoIII",
+        "https://pool.sentineldefensetechnologies.co.za/",
+        "https://exchange.sentineldefensetechnologies.co.za/",
+        "https://github.com/PeterJFrancoIII/sentinel-stl-viewer",
+        "https://github.com/PeterJFrancoIII/Sentinel-Node-Wallet-XBT-BTCB2"
+      ],
       "logo": {
         "@type": "ImageObject",
         "url": "https://sentinel-stl-viewer.pages.dev/assets/sentinel-shield-512.png",

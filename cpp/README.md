@@ -19,6 +19,9 @@ C++ for compilation to WebAssembly and deployment to the website.
 - **Print metrics** — enclosed volume and surface area in original model units,
   plus a reliability verdict requiring watertightness, no duplicate triangles,
   and consistent directed-edge winding
+- **JSON inspection reports** — model name, original-unit dimensions, triangle
+  count, complete mesh-health results, and print metrics. Unreliable print
+  values are serialized as null with the reliability reason retained.
 
 It parses both binary and ASCII STL (auto-detected) with no external
 dependencies — standard C++17 only.
@@ -29,7 +32,8 @@ The parity harness (`test/test_mesh_health.cpp`) asserts that the C++ verdicts
 and metrics match the shared expected values in `test/expected_verdicts.h`,
 which mirror `dev/reference_health.py`. The healthy, defective, open flipped,
 and watertight-but-inconsistently-wound fixtures all exercise the same rules as
-the browser suite.
+the browser suite. Each fixture also checks the complete JSON inspection-report
+schema; the current suite contains 12 checks.
 
 With CMake:
 
@@ -93,6 +97,19 @@ Then: port → add the C++ harness case → run both suites → they must match.
 
 The website itself is deployed by `.github/workflows/deploy.yml` on every push
 to `main` (stages `dist/`, uploads via Wrangler, verifies HTTP 200). This
-deploys the **dev version's** static site; the C++ WASM artefact, once built,
-would be added to that same `dist/` staging list. See `README.md` for the
-required repository secrets.
+currently deploys the **dev version's** static site. The C++ WASM artefact is
+not yet compiled or deployed; promoting that integration is a separate release.
+The production C++ sources and native parity harness are maintained now so the
+next WASM release can use the validated implementation without a second rewrite.
+See `README.md` for the required repository secrets.
+
+## Search discovery and related projects
+
+`index.html`, `robots.txt`, and `sitemap.xml` are deployable static files and
+provide search-engine discovery without a backend. The Organization metadata
+and visible About links use only verified destinations: Sentinel's official
+site, its BTCB2 mining pool, its simulated Exchange (no real funds), this
+repository, and `Sentinel-Node-Wallet-XBT-BTCB2`.
+
+Search indexing itself still requires submission and review in Google Search
+Console and Bing Webmaster Tools.

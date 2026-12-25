@@ -3,7 +3,8 @@
 A free, public-utility 3D STL file viewer hosted by **Sentinel**. Open binary or
 ASCII `.stl` models directly in your browser with zero uploads, no build step,
 and no dependencies to install — three.js is vendored in `lib/`, so it works
-fully offline.
+fully offline. The static page includes canonical metadata, a sitemap, and
+Schema.org application, organization, and FAQ data for search-engine discovery.
 
 - **Live Web App (Cloudflare Pages):** <https://sentinel-stl-viewer.pages.dev/>
 - **Source Repository:** <https://github.com/PeterJFrancoIII/sentinel-stl-viewer>
@@ -65,6 +66,17 @@ or internal geometry.
 
 **Screenshot:** "Save screenshot (PNG)" captures the current viewport (including
 any active section cut) and downloads it as a PNG.
+
+**Inspection report:** "Save inspection report (JSON)" downloads the loaded
+model's name, original-unit dimensions, triangle count, mesh-health results, and
+print metrics. Unreliable print values are omitted and their reliability reason
+is retained. The report is created locally in the browser; the model is not
+uploaded.
+
+**Related projects:** the collapsible About section links to Sentinel's official
+site, BTCB2 mining pool, simulated Exchange (no real funds), viewer repository,
+and Sentinel Wallet repository. The Organization metadata uses the same verified
+destinations.
 
 ## Deploying
 
@@ -137,19 +149,22 @@ loading a binary STL through the file picker, loading an ASCII STL via `?file=`,
 the mesh-health report (healthy, broken, and flipped fixtures), copy dimensions,
 `localStorage` preference persistence, print metrics and winding validation,
 interactive measurement with real pointer drag/click checks, viewport resizing,
-and absence of console errors. The current suite contains 76 checks. It requires the site to be served on port 8000, plus Edge and the
+and absence of console errors. It also checks verified related-project links and
+JSON report content/downloads. The current suite contains 80 checks. It requires
+the site to be served on port 8000, plus Edge and the
 `websockets` Python package. It starts its own browser instance, so it will not
 disturb an already-open window; screenshots of each run are written to
 `dev/.shots/`.
 
 **C++ parity** — `python ../cpp/run_cpp_tests.py` builds the production C++
-analyzer with MSVC and asserts it reaches the same verdicts as the dev version
-on the shared fixtures (GOVERNANCE.md Rule 3). See `cpp/README.md`.
+analyzer with MSVC and asserts it reaches the same verdicts and JSON report
+schema as the dev version on the shared fixtures (GOVERNANCE.md Rule 3). The
+current suite contains 12 checks. See `cpp/README.md`.
 
 The viewer exposes a small `window.__viewer` hook (camera, controls, mesh,
-materials, clip planes, latest health/metrics, and measurement state) which the test suite
-reads to assert on exact state rather than guessing from pixels. It is inert
-during normal use.
+materials, clip planes, latest health/metrics, model/report state, and
+measurement state) which the test suite reads to assert on exact state rather
+than guessing from pixels. It is inert during normal use.
 
 ## Notes
 
@@ -160,7 +175,8 @@ during normal use.
   STLs with missing or inconsistent face winding still display correctly.
 - Not supported: multiple objects per file as separate nodes (multi-solid ASCII
   STLs are merged into one mesh), colour/material attributes, automatic mesh
-  repair, STL unit metadata, or dimensioned-model export.
+  repair, STL unit metadata, or dimensioned-model export. STL has no unit field,
+  so JSON reports explicitly label all values as model units.
 - Section clipping is cosmetic only — the cut face is hollow (you see the inside
   of the shell, not a solid cap). For a capped cross-section you'd need CSG or
   stencil-buffer capping, which is not implemented.
